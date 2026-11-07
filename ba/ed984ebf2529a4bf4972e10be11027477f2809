@@ -1,0 +1,14 @@
+README.md
+  h_f66301821ec9b5 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "baed984ebf2529a4bf4972e10be11027477f2809",
+  "prompts": {},
+  "humans": {
+    "h_f66301821ec9b5": {
+      "author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
