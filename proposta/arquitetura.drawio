@@ -1,0 +1,105 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="arquitetura" name="Arquitetura proposta">
+    <mxGraphModel dx="1000" dy="720" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1040" pageHeight="760" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="cluster" value="Cluster Kubernetes (kind) · em desenvolvimento: Docker Compose" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#777777;dashed=1;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=11;arcSize=2;" vertex="1" parent="1">
+          <mxGeometry x="150" y="30" width="840" height="620" as="geometry" />
+        </mxCell>
+        <mxCell id="obs" value="&lt;b&gt;Observabilidade (todos os serviços)&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fafafa;strokeColor=#888888;dashed=1;verticalAlign=top;align=left;spacingLeft=10;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="165" y="560" width="810" height="78" as="geometry" />
+        </mxCell>
+        <mxCell id="cliente" value="&lt;b&gt;Cliente&lt;/b&gt;&lt;br&gt;curl / app /&lt;br&gt;gerador de carga" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#444444;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="10" y="95" width="125" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="traefik" value="&lt;b&gt;Traefik&lt;/b&gt;&lt;br&gt;Gateway API&lt;br&gt;termina TLS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f6f6f6;strokeColor=#555555;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="165" y="95" width="140" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="gateway" value="&lt;b&gt;gateway&lt;/b&gt;&lt;br&gt;valida JWT · rate limit&lt;br&gt;headers de segurança&lt;br&gt;inicia o trace&lt;br&gt;timeout · retry · breaker" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#eef4fc;strokeColor=#1f5fbf;strokeWidth=2;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="330" y="80" width="175" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="inference" value="&lt;b&gt;inference ×N&lt;/b&gt;&lt;br&gt;modelo mock&lt;br&gt;cache-aside&lt;br&gt;HPA por CPU&lt;br&gt;/healthz · /readyz" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#eef4fc;strokeColor=#1f5fbf;strokeWidth=2;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="545" y="80" width="175" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="redis" value="&lt;b&gt;Redis&lt;/b&gt;&lt;br&gt;cache pred:{ver}:{sha256}&lt;br&gt;TTL 1 h&lt;br&gt;contadores de rate limit&lt;br&gt;lock:aggregator (lease)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f6f6f6;strokeColor=#555555;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="760" y="80" width="215" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="orders" value="&lt;b&gt;orders ×2&lt;/b&gt;&lt;br&gt;API de lotes&lt;br&gt;registra histórico&lt;br&gt;upsert idempotente&lt;br&gt;agregação singleton&lt;br&gt;(lock com lease)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#eef4fc;strokeColor=#1f5fbf;strokeWidth=2;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="330" y="265" width="175" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="rabbit" value="&lt;b&gt;RabbitMQ&lt;/b&gt;&lt;br&gt;batch.requests&lt;br&gt;batch.results&lt;br&gt;batch.requests.dlq&lt;br&gt;at-least-once&lt;br&gt;ack manual" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f6f6f6;strokeColor=#555555;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="545" y="265" width="175" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="worker" value="&lt;b&gt;worker ×N&lt;/b&gt;&lt;br&gt;consome itens&lt;br&gt;chama inference&lt;br&gt;retry com backoff&lt;br&gt;inválidas → DLQ&lt;br&gt;stateless" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#eef4fc;strokeColor=#1f5fbf;strokeWidth=2;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="760" y="265" width="215" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="ordersdb" value="&lt;b&gt;orders-db&lt;/b&gt;&lt;br&gt;PostgreSQL 17&lt;br&gt;só o orders acessa" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#f6f6f6;strokeColor=#555555;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="330" y="435" width="175" height="85" as="geometry" />
+        </mxCell>
+        <mxCell id="prom" value="Prometheus (/metrics) → Grafana" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f6f6f6;strokeColor=#555555;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="180" y="590" width="250" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="otel" value="OTel Collector → Jaeger (traces)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f6f6f6;strokeColor=#555555;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="450" y="590" width="250" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="logs" value="logs JSON com trace_id" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f6f6f6;strokeColor=#555555;fontSize=12;arcSize=8;" vertex="1" parent="1">
+          <mxGeometry x="720" y="590" width="240" height="38" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" value="HTTPS + JWT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1f5fbf;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="cliente" target="traefik">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1f5fbf;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="traefik" target="gateway">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="REST" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1f5fbf;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="gateway" target="inference">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1f5fbf;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;startArrow=block;startFill=1;" edge="1" parent="1" source="inference" target="redis">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" value="POST /batches" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1f5fbf;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="gateway" target="orders">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" value="POST /predict" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1f5fbf;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;exitX=0.605;exitY=0;exitDx=0;exitDy=0;entryX=0.657;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="worker" target="inference">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="890" y="228" />
+              <mxPoint x="660" y="228" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="a1" value="itens" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#d2601a;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;exitX=1;exitY=0.29;exitDx=0;exitDy=0;entryX=0;entryY=0.29;entryDx=0;entryDy=0;" edge="1" parent="1" source="orders" target="rabbit">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a2" value="itens" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#d2601a;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;exitX=1;exitY=0.29;exitDx=0;exitDy=0;entryX=0;entryY=0.29;entryDx=0;entryDy=0;" edge="1" parent="1" source="rabbit" target="worker">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a3" value="resultados" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#d2601a;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;exitX=0;exitY=0.71;exitDx=0;exitDy=0;entryX=1;entryY=0.71;entryDx=0;entryDy=0;" edge="1" parent="1" source="worker" target="rabbit">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="a4" value="resultados" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#d2601a;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;exitX=0;exitY=0.71;exitDx=0;exitDy=0;entryX=1;entryY=0.71;entryDx=0;entryDy=0;" edge="1" parent="1" source="rabbit" target="orders">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="orders" target="ordersdb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="d2" value="lock (lease) no Redis" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;exitX=1;exitY=0.083;exitDx=0;exitDy=0;entryX=0.14;entryY=1;entryDx=0;entryDy=0;dashed=1;" edge="1" parent="1" source="orders" target="redis">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="525" y="275" />
+              <mxPoint x="525" y="248" />
+              <mxPoint x="790" y="248" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t1" value="métricas, spans, logs" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#444444;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5765;entryY=0;entryDx=0;entryDy=0;dashed=1;" edge="1" parent="1" source="rabbit" target="obs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="&lt;font color='#1f5fbf'&gt;&lt;b&gt;→&lt;/b&gt; chamada síncrona (REST)&lt;/font&gt; &amp;nbsp;&amp;nbsp; &lt;font color='#d2601a'&gt;&lt;b&gt;→&lt;/b&gt; mensagem pelo broker (assíncrona)&lt;/font&gt; &amp;nbsp;&amp;nbsp; &lt;font color='#666666'&gt;&lt;b&gt;→&lt;/b&gt; dados / telemetria&lt;/font&gt;&lt;br&gt;Azul = serviços do projeto · cinza = infraestrutura · moldura tracejada = cluster" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="10" y="660" width="980" height="44" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
