@@ -7,14 +7,18 @@ CLUSTER             := sdcn
 GATEWAY_API_VERSION := v1.6.3
 TRAEFIK_CHART       := 42.4.1
 METRICS_CHART       := 3.14.0
+# Todos os comandos abaixo miram SEMPRE o cluster kind, qualquer que seja o contexto ativo do kubectl.
+# Evita aplicar ou apagar algo por engano em outro cluster do kubeconfig.
+KUBECTL             := kubectl --context kind-$(CLUSTER)
+HELM                := helm --kube-context kind-$(CLUSTER)
 
 # Imagens da aplicação (tag fixa; trocar a cada versão e recarregar no cluster).
 IMAGES := inference:0.1.0
 
-.PHONY: help env up down clean ps logs cluster cluster-status cluster-delete k8s-up k8s-down k8s-status
+.PHONY: help env up down clean ps logs cluster cluster-status cluster-delete context k8s-up k8s-down k8s-status
 
 help: ## Lista os comandos disponíveis
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-15s %s\n", $$1, $$2}'
 
 env: ## Cria o .env a partir do .env.example (não sobrescreve um .env existente)
 	@test -f .env || (cp .env.example .env && echo ".env criado a partir do .env.example")
@@ -36,20 +40,23 @@ logs: ## Acompanha os logs (ex.: make logs s=inference)
 
 cluster: ## Cria o cluster kind com Traefik (Gateway API) e metrics-server
 	@kind get clusters 2>/dev/null | grep -qx $(CLUSTER) || kind create cluster --config k8s/cluster/kind-config.yaml
-	kubectl config use-context kind-$(CLUSTER)
-	kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/$(GATEWAY_API_VERSION)/standard-install.yaml
+	$(KUBECTL) apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/$(GATEWAY_API_VERSION)/standard-install.yaml
 	helm repo add traefik https://traefik.github.io/charts --force-update
 	helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ --force-update
-	helm upgrade --install traefik traefik/traefik --version $(TRAEFIK_CHART) \
+	$(HELM) upgrade --install traefik traefik/traefik --version $(TRAEFIK_CHART) \
 		--namespace traefik --create-namespace -f k8s/cluster/traefik-values.yaml --wait
-	helm upgrade --install metrics-server metrics-server/metrics-server --version $(METRICS_CHART) \
+	$(HELM) upgrade --install metrics-server metrics-server/metrics-server --version $(METRICS_CHART) \
 		--namespace kube-system -f k8s/cluster/metrics-server-values.yaml --wait
 
 cluster-status: ## Mostra nós, pods de infraestrutura e o Gateway
-	kubectl get nodes
-	kubectl get pods -n traefik
-	kubectl get pods -n kube-system -l app.kubernetes.io/name=metrics-server
-	kubectl get gatewayclass,gateway -A
+	$(KUBECTL) get nodes
+	$(KUBECTL) get pods -n traefik
+	$(KUBECTL) get pods -n kube-system -l app.kubernetes.io/name=metrics-server
+	$(KUBECTL) get gatewayclass,gateway -A
+
+context: ## Aponta o kubectl (e o k9s) para o cluster kind, no namespace da aplicação
+	kubectl config use-context kind-$(CLUSTER)
+	kubectl config set-context kind-$(CLUSTER) --namespace=ml-platform
 
 cluster-delete: ## Apaga o cluster kind
 	kind delete cluster --name $(CLUSTER)
@@ -57,11 +64,11 @@ cluster-delete: ## Apaga o cluster kind
 k8s-up: env ## Builda as imagens, carrega no kind e aplica a aplicação (requer make cluster)
 	$(COMPOSE) build
 	kind load docker-image $(IMAGES) --name $(CLUSTER)
-	kubectl apply -k k8s/app
-	kubectl -n ml-platform rollout status deployment/inference --timeout=120s
+	$(KUBECTL) apply -k k8s/app
+	$(KUBECTL) -n ml-platform rollout status deployment/inference --timeout=120s
 
 k8s-down: ## Remove a aplicação do cluster (mantém o cluster)
-	kubectl delete -k k8s/app --ignore-not-found
+	$(KUBECTL) delete -k k8s/app --ignore-not-found
 
 k8s-status: ## Mostra pods, services, rotas e HPA da aplicação
-	kubectl -n ml-platform get pods,svc,httproute,hpa
+	$(KUBECTL) -n ml-platform get pods,svc,httproute,hpa

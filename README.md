@@ -44,7 +44,11 @@ Requer também [kind](https://kind.sigs.k8s.io/) v0.33.0, `kubectl` e `helm` 3.
 make cluster          # cria o cluster e instala Gateway API (CRDs), Traefik e metrics-server
 make cluster-status   # nós, pods de infraestrutura e Gateway
 make cluster-delete   # apaga o cluster
+make context          # aponta o kubectl e o k9s para o cluster (namespace ml-platform)
 ```
+
+Os alvos do Makefile usam sempre `--context kind-sdcn`: mesmo que o contexto ativo do kubectl seja outro cluster,
+nada é aplicado ou apagado fora do cluster local.
 
 | Componente | Versão | Papel |
 |---|---|---|
