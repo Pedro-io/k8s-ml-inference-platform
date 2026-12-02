@@ -26,8 +26,13 @@ make down      # para tudo (make clean também apaga os dados)
 Teste rápido da inferência:
 
 ```sh
-curl -s localhost:8000/predict -H 'Content-Type: application/json' -d '{"text": "o pedido chegou rápido"}'
+curl -s 127.0.0.1:8000/predict -H 'Content-Type: application/json' -d '{"text": "o pedido chegou rápido"}'
 ```
+
+Repetir o mesmo texto devolve `"cached": true`: a resposta veio do Redis.
+
+> Use `127.0.0.1` em vez de `localhost` nos testes. As portas são publicadas só em IPv4, e `localhost` costuma
+> resolver primeiro para IPv6 (`::1`); o cliente perde ~200 ms antes de cair para IPv4, inflando as medições.
 
 | Serviço | Endereço | Observação |
 |---|---|---|
@@ -67,14 +72,37 @@ make k8s-up       # builda as imagens, carrega no kind e aplica k8s/app (namespa
 make k8s-status   # pods, services, rotas e HPA
 make k8s-down     # remove a aplicação (mantém o cluster)
 
-curl -s localhost/predict -H 'Content-Type: application/json' -d '{"text": "o pedido chegou rápido"}'
+curl -s 127.0.0.1/predict -H 'Content-Type: application/json' -d '{"text": "o pedido chegou rápido"}'
 ```
 
 Para ver o HPA escalar, gere carga em um terminal e acompanhe em outro:
 
 ```sh
-python3 tools/loadgen.py --url http://localhost/predict --concurrency 16 --duration 180
+python3 tools/loadgen.py --url http://127.0.0.1/predict --concurrency 16 --duration 180
 kubectl -n ml-platform get hpa inference -w
+```
+
+## Cache de predições (Redis)
+
+A inferência usa *cache-aside*: procura a predição no Redis antes de calcular e grava o resultado depois.
+
+| Decisão | Escolha | Por quê |
+|---|---|---|
+| Chave | `pred:{MODEL_VERSION}:{sha256(texto)}` | versão nova do modelo nunca usa resultado da antiga; o texto do cliente não é guardado |
+| TTL | 3600 s (`CACHE_TTL_SECONDS`) | limita memória e o tempo de vida de cada entrada |
+| Consistência | eventual, limitada pelo TTL | o modelo é determinístico: para a mesma versão, o valor em cache é sempre o que o modelo calcularia |
+| Memória do Redis | 64 MB, política `allkeys-lru`, sem persistência | é cache: perder os dados só deixa as próximas predições mais lentas |
+| Redis fora do ar | a inferência continua respondendo sem cache | timeouts de 0,2 s e, após uma falha, o cache é ignorado por 5 s antes de nova tentativa |
+| Readiness | continua *ready* com o Redis fora | o cache é otimização, não dependência; tirar todas as réplicas do ar transformaria a queda do cache em queda do serviço. `/readyz` informa `"cache": "up"`, `"down"` ou `"disabled"` |
+
+Métrica Prometheus: `cache_lookups_total{result="hit|miss|error|skipped"}` em `/metrics`.
+
+## Testes
+
+```sh
+cd services/inference
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest
 ```
 
 ## Estrutura

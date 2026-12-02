@@ -1,0 +1,15 @@
+# Endereço interno do Redis: cache:6379 (mesmo nome usado no Docker Compose).
+apiVersion: v1
+kind: Service
+metadata:
+  name: cache
+  labels:
+    app: cache
+spec:
+  type: ClusterIP
+  selector:
+    app: cache
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis

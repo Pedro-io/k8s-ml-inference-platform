@@ -28,7 +28,7 @@ spec:
       containers:
         - name: inference
           # Tag fixada (nunca :latest): com :latest o kind tenta baixar de um registry e falha.
-          image: inference:0.1.0
+          image: inference:0.2.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

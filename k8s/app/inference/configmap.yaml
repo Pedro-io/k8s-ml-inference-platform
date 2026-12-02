@@ -11,3 +11,6 @@ data:
   # Custo sintético de CPU por predição: faz a carga mover o HPA.
   CPU_WORK_MS: "20"
   LOG_LEVEL: "INFO"
+  # Cache de predições (Redis). Chave pred:{versão}:{sha256(texto)}, validade de 1 hora.
+  REDIS_URL: "redis://cache:6379/0"
+  CACHE_TTL_SECONDS: "3600"

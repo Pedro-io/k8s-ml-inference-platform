@@ -1,0 +1,68 @@
+# Redis usado como cache de predições (e, nos próximos passos, rate limit e lock).
+# Sem persistência em disco e com memória limitada (LRU): perder o cache não perde dados.
+# Uma réplica basta: se o pod cair, a inferência continua respondendo sem cache (degradação).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cache
+  labels:
+    app: cache
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cache
+  template:
+    metadata:
+      labels:
+        app: cache
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999   # usuário "redis" da imagem oficial
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: redis:7.4.7-alpine
+          args:
+            - --maxmemory
+            - 64mb
+            - --maxmemory-policy
+            - allkeys-lru
+            - --save
+            - ""
+            - --appendonly
+            - "no"
+          ports:
+            - name: redis
+              containerPort: 6379
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            tcpSocket:
+              port: redis
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 5
+      volumes:
+        # Diretório de trabalho do Redis (o sistema de arquivos do contêiner é somente leitura).
+        - name: data
+          emptyDir: {}

@@ -13,7 +13,7 @@ KUBECTL             := kubectl --context kind-$(CLUSTER)
 HELM                := helm --kube-context kind-$(CLUSTER)
 
 # Imagens da aplicação (tag fixa; trocar a cada versão e recarregar no cluster).
-IMAGES := inference:0.1.0
+IMAGES := inference:0.2.0
 
 .PHONY: help env up down clean ps logs cluster cluster-status cluster-delete context k8s-up k8s-down k8s-status
 

@@ -7,24 +7,29 @@ name: ml-inference-platform
 services:
   inference:
     build: ./services/inference
-    image: inference:0.1.0
+    image: inference:0.2.0
     environment:
       MODEL_VERSION: ${MODEL_VERSION}
       CPU_WORK_MS: ${CPU_WORK_MS}
       REDIS_URL: redis://cache:6379/0
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS}
     ports:
       - "127.0.0.1:8000:8000"
+    # O cache é opcional (a inferência funciona sem ele): basta o contêiner ter iniciado.
     depends_on:
       cache:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=2)"]
       interval: 10s
       timeout: 5s
       retries: 5
 
+  # Cache de predições: sem persistência em disco e com memória limitada; ao encher, descarta as
+  # chaves menos usadas (LRU). Perder o cache não perde dados, só torna as próximas predições mais lentas.
   cache:
     image: redis:7.4.7-alpine
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s

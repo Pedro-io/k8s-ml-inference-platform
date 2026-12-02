@@ -6,6 +6,8 @@ namespace: ml-platform
 
 resources:
   - namespace.yaml
+  - cache/deployment.yaml
+  - cache/service.yaml
   - inference/configmap.yaml
   - inference/deployment.yaml
   - inference/service.yaml
