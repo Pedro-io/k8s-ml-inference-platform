@@ -1,0 +1,33 @@
+Makefile
+  s_3b7b9cf3cc7a7b::t_fd8a54524c428c 11-14,56-67
+k8s/app/inference/configmap.yaml
+  s_3b7b9cf3cc7a7b::t_78417211f9628c 1-13
+k8s/app/inference/deployment.yaml
+  s_3b7b9cf3cc7a7b::t_787bfcead4ce1f 1-64
+k8s/app/inference/hpa.yaml
+  s_3b7b9cf3cc7a7b::t_d29a4f3f0b47f9 1-26
+k8s/app/inference/httproute.yaml
+  s_3b7b9cf3cc7a7b::t_a6a0b51a809bb8 1-22
+k8s/app/inference/service.yaml
+  s_3b7b9cf3cc7a7b::t_1570051b0c11b3 1-16
+k8s/app/kustomization.yaml
+  s_3b7b9cf3cc7a7b::t_b30060c02103ec 1-13
+k8s/app/namespace.yaml
+  s_3b7b9cf3cc7a7b::t_0fac8057b127cb 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e168c8145a44f471022aa579dea1075a03e1dc52",
+  "prompts": {},
+  "sessions": {
+    "s_3b7b9cf3cc7a7b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f66e29c8-eb41-465c-9835-423481794f9c",
+        "model": "unknown"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
