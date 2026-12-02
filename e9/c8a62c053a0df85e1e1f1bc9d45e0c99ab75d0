@@ -1,0 +1,45 @@
+.env.example
+  s_3b7b9cf3cc7a7b::t_139106d3264787 7-8
+Makefile
+  s_3b7b9cf3cc7a7b::t_db87773e21b31f 16
+README.md
+  s_3b7b9cf3cc7a7b::t_68a6629bc0b143 29,32-36,75,81,85-107
+k8s/app/inference/configmap.yaml
+  s_3b7b9cf3cc7a7b::t_c77127005e74de 14-16
+k8s/app/inference/deployment.yaml
+  s_3b7b9cf3cc7a7b::t_3d112ad5c2faed 31
+k8s/app/kustomization.yaml
+  s_3b7b9cf3cc7a7b::t_e1972a531ea8b2 9-10
+services/inference/.dockerignore
+  s_3b7b9cf3cc7a7b::t_93ab0deed0e31c 3-6
+docker-compose.yml
+  s_3b7b9cf3cc7a7b::t_2a961849a7c956 10,15,18,21,28-29,32
+k8s/app/cache/deployment.yaml
+  s_3b7b9cf3cc7a7b::t_480e844da034fa 1-68
+k8s/app/cache/service.yaml
+  s_3b7b9cf3cc7a7b::t_dee059a9e39399 1-15
+services/inference/app.py
+  s_3b7b9cf3cc7a7b::t_b651e179b7e2d3 3-9,13,17,19,29-37,47-150,183-192,196,198,210-221
+services/inference/pytest.ini
+  s_3b7b9cf3cc7a7b::t_f2886f7bd53dec 1-3
+services/inference/requirements-dev.txt
+  s_3b7b9cf3cc7a7b::t_5963f2a70c29b8 1-3
+services/inference/tests/test_cache.py
+  s_3b7b9cf3cc7a7b::t_07dc1de2e0b43c 1-135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e9c8a62c053a0df85e1e1f1bc9d45e0c99ab75d0",
+  "prompts": {},
+  "sessions": {
+    "s_3b7b9cf3cc7a7b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f66e29c8-eb41-465c-9835-423481794f9c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
