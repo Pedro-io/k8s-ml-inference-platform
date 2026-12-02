@@ -1,0 +1,21 @@
+Makefile
+  s_3b7b9cf3cc7a7b::t_d360c4d8d65d2a 10-13,18,21,43,46,48,52-59,67-68,71,74
+README.md
+  s_3b7b9cf3cc7a7b::t_fd5dd14bbfd707 47,50-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "99b981fdec1614f0010432ee6f9bdaf8dd200077",
+  "prompts": {},
+  "sessions": {
+    "s_3b7b9cf3cc7a7b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f66e29c8-eb41-465c-9835-423481794f9c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
