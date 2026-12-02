@@ -36,10 +36,31 @@ curl -s localhost:8000/predict -H 'Content-Type: application/json' -d '{"text": 
 | cache (Redis) | `cache:6379` | apenas na rede interna |
 | orders-db (PostgreSQL) | `orders-db:5432` | apenas na rede interna; banco exclusivo do serviço orders |
 
+## Cluster Kubernetes local (kind)
+
+Requer também [kind](https://kind.sigs.k8s.io/) v0.33.0, `kubectl` e `helm` 3.
+
+```sh
+make cluster          # cria o cluster e instala Gateway API (CRDs), Traefik e metrics-server
+make cluster-status   # nós, pods de infraestrutura e Gateway
+make cluster-delete   # apaga o cluster
+```
+
+| Componente | Versão | Papel |
+|---|---|---|
+| Kubernetes (kindest/node) | v1.36.4 | cluster de um nó, fixado por digest |
+| Gateway API (CRDs) | v1.6.3 | API padrão de entrada (`Gateway`, `HTTPRoute`) |
+| Traefik (chart 42.4.1) | v3.7.19 | controlador de entrada; escuta em `localhost:80` |
+| metrics-server (chart 3.14.0) | v0.9.0 | métricas de CPU e memória usadas pelo HPA |
+
+As portas 80 e 443 da máquina (apenas `127.0.0.1`) são ligadas ao Traefik dentro do cluster. Enquanto nenhuma rota
+estiver configurada, `curl localhost` responde `404 page not found`, vindo do próprio Traefik.
+
 ## Estrutura
 
 ```
-services/   um diretório por serviço (Dockerfile + código)
-tools/      gerador de carga
+services/      um diretório por serviço (Dockerfile + código)
+k8s/cluster/   configuração do cluster kind, do Traefik e do metrics-server
+tools/         gerador de carga
 proposta/   proposta de arquitetura (Checkpoint 1)
 ```

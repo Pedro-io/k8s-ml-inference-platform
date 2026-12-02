@@ -1,0 +1,36 @@
+# Valores do chart traefik/traefik 42.4.1 (Traefik v3.7.19).
+# Traefik é o controlador de entrada do cluster e implementa a Gateway API (Gateway + HTTPRoute).
+# Escolhido porque o ingress-nginx foi aposentado em março de 2026 (ver README do starter kit).
+
+providers:
+  # Usamos apenas a Gateway API para expor os serviços.
+  kubernetesGateway:
+    enabled: true
+  kubernetesIngress:
+    enabled: false
+
+# Gateway padrão criado pelo chart. As rotas (HTTPRoute) dos serviços ficam no namespace da
+# aplicação, por isso o listener aceita rotas de todos os namespaces.
+gateway:
+  listeners:
+    web:
+      port: 8000
+      protocol: HTTP
+      namespacePolicy:
+        from: All
+
+# No kind não existe balanceador de carga externo: o Service usa NodePort em portas fixas,
+# que o kind-config.yaml liga às portas 80 e 443 da máquina.
+service:
+  spec:
+    type: NodePort
+ports:
+  web:
+    nodePort: 30080
+  websecure:
+    nodePort: 30443
+
+# O painel do Traefik não é exposto.
+ingressRoute:
+  dashboard:
+    enabled: false
