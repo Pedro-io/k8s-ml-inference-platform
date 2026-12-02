@@ -1,0 +1,5 @@
+# Namespace da aplicação: separa os nossos serviços da infraestrutura (traefik, kube-system).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ml-platform

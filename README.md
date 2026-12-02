@@ -56,11 +56,29 @@ make cluster-delete   # apaga o cluster
 As portas 80 e 443 da máquina (apenas `127.0.0.1`) são ligadas ao Traefik dentro do cluster. Enquanto nenhuma rota
 estiver configurada, `curl localhost` responde `404 page not found`, vindo do próprio Traefik.
 
+### Aplicação no cluster
+
+```sh
+make k8s-up       # builda as imagens, carrega no kind e aplica k8s/app (namespace ml-platform)
+make k8s-status   # pods, services, rotas e HPA
+make k8s-down     # remove a aplicação (mantém o cluster)
+
+curl -s localhost/predict -H 'Content-Type: application/json' -d '{"text": "o pedido chegou rápido"}'
+```
+
+Para ver o HPA escalar, gere carga em um terminal e acompanhe em outro:
+
+```sh
+python3 tools/loadgen.py --url http://localhost/predict --concurrency 16 --duration 180
+kubectl -n ml-platform get hpa inference -w
+```
+
 ## Estrutura
 
 ```
 services/      um diretório por serviço (Dockerfile + código)
 k8s/cluster/   configuração do cluster kind, do Traefik e do metrics-server
+k8s/app/       manifestos da aplicação (Kustomize), um diretório por serviço
 tools/         gerador de carga
 proposta/   proposta de arquitetura (Checkpoint 1)
 ```

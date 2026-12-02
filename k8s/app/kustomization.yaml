@@ -1,0 +1,13 @@
+# Aplicação completa no cluster: kubectl apply -k k8s/app
+# O Kustomize junta os manifestos e coloca todos no namespace ml-platform.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ml-platform
+
+resources:
+  - namespace.yaml
+  - inference/configmap.yaml
+  - inference/deployment.yaml
+  - inference/service.yaml
+  - inference/httproute.yaml
+  - inference/hpa.yaml

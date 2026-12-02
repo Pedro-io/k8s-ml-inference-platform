@@ -8,7 +8,10 @@ GATEWAY_API_VERSION := v1.6.3
 TRAEFIK_CHART       := 42.4.1
 METRICS_CHART       := 3.14.0
 
-.PHONY: help env up down clean ps logs cluster cluster-status cluster-delete
+# Imagens da aplicação (tag fixa; trocar a cada versão e recarregar no cluster).
+IMAGES := inference:0.1.0
+
+.PHONY: help env up down clean ps logs cluster cluster-status cluster-delete k8s-up k8s-down k8s-status
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -50,3 +53,15 @@ cluster-status: ## Mostra nós, pods de infraestrutura e o Gateway
 
 cluster-delete: ## Apaga o cluster kind
 	kind delete cluster --name $(CLUSTER)
+
+k8s-up: env ## Builda as imagens, carrega no kind e aplica a aplicação (requer make cluster)
+	$(COMPOSE) build
+	kind load docker-image $(IMAGES) --name $(CLUSTER)
+	kubectl apply -k k8s/app
+	kubectl -n ml-platform rollout status deployment/inference --timeout=120s
+
+k8s-down: ## Remove a aplicação do cluster (mantém o cluster)
+	kubectl delete -k k8s/app --ignore-not-found
+
+k8s-status: ## Mostra pods, services, rotas e HPA da aplicação
+	kubectl -n ml-platform get pods,svc,httproute,hpa

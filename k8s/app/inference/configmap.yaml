@@ -1,0 +1,13 @@
+# Configuração não sensível da inferência, fora da imagem: a mesma imagem roda com outra
+# configuração só trocando este ConfigMap.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inference-config
+  labels:
+    app: inference
+data:
+  MODEL_VERSION: "mock-1.0.0"
+  # Custo sintético de CPU por predição: faz a carga mover o HPA.
+  CPU_WORK_MS: "20"
+  LOG_LEVEL: "INFO"

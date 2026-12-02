@@ -1,0 +1,26 @@
+# Escala horizontal automática da inferência pela CPU média dos pods.
+# Mínimo de 2 réplicas: com uma só, a queda de um pod derrubaria o serviço.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: inference
+  labels:
+    app: inference
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: inference
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60   # % do request de CPU (100m)
+  behavior:
+    scaleDown:
+      # Padrão do Kubernetes é 300 s; 60 s deixa a redução visível na demonstração.
+      stabilizationWindowSeconds: 60

@@ -1,0 +1,16 @@
+# Nome e endereço estáveis para os pods da inferência (que mudam de IP a cada recriação).
+# Balanceia as requisições entre todas as réplicas prontas.
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference
+  labels:
+    app: inference
+spec:
+  type: ClusterIP
+  selector:
+    app: inference
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

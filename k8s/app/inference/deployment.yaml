@@ -1,0 +1,64 @@
+# Deployment da inferência. Evolui o exemplo do starter kit com ConfigMap, contexto de segurança
+# e sem o campo replicas (quem decide o número de réplicas é o HPA).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference
+  labels:
+    app: inference
+spec:
+  selector:
+    matchLabels:
+      app: inference
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0   # na troca de versão, nunca fica com menos réplicas prontas
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: inference
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: inference
+          # Tag fixada (nunca :latest): com :latest o kind tenta baixar de um registry e falha.
+          image: inference:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: inference-config
+          # O HPA calcula a utilização de CPU em relação ao request.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # Liveness: o processo está vivo? Se falhar, o Kubernetes reinicia o contêiner.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          # Readiness: pode receber tráfego? Se falhar, o pod sai do balanceamento do Service.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
