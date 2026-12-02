@@ -1,0 +1,13 @@
+# Segredos locais: só o .env.example é versionado
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Editores e sistema
+.vscode/
+.idea/
+.DS_Store

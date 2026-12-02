@@ -1,0 +1,63 @@
+# Ambiente de desenvolvimento (Docker Compose).
+# A demonstração final roda no Kubernetes (kind); o Compose serve para desenvolver e para o Checkpoint 2.
+# Só as portas de entrada são publicadas, e apenas em 127.0.0.1. Os serviços se encontram pelo nome
+# na rede do Compose (cache:6379, broker:5672, orders-db:5432).
+name: ml-inference-platform
+
+services:
+  inference:
+    build: ./services/inference
+    image: inference:0.1.0
+    environment:
+      MODEL_VERSION: ${MODEL_VERSION}
+      CPU_WORK_MS: ${CPU_WORK_MS}
+      REDIS_URL: redis://cache:6379/0
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      cache:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  cache:
+    image: redis:7.4.7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  broker:
+    image: rabbitmq:4.1.4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${BROKER_USER}
+      RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD}
+    ports:
+      - "127.0.0.1:15672:15672"   # painel de administração do RabbitMQ
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # Banco por serviço: este banco pertence ao serviço orders e só ele o acessa.
+  orders-db:
+    image: postgres:17.7-alpine
+    environment:
+      POSTGRES_USER: ${ORDERS_DB_USER}
+      POSTGRES_PASSWORD: ${ORDERS_DB_PASSWORD}
+      POSTGRES_DB: orders
+    volumes:
+      - orders-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d orders"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  orders-data:
