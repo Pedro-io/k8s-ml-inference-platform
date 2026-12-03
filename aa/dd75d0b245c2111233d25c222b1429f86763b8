@@ -1,0 +1,51 @@
+Makefile
+  s_3b7b9cf3cc7a7b::t_033ada842076d6 16-17,19,65-75,79-83,88-89
+README.md
+  s_3b7b9cf3cc7a7b::t_66cee07a200e3a 34-41,48,80-81,85,88-91,114-147,150-151,153,165
+k8s/app/inference/deployment.yaml
+  s_3b7b9cf3cc7a7b::t_65545c32410ac5 23-25
+k8s/app/orders/deployment.yaml
+  s_3b7b9cf3cc7a7b::t_7b61c1327d679a 1-69
+services/orders/.dockerignore
+  s_3b7b9cf3cc7a7b::t_34280ae790dcec 1-6
+services/orders/pytest.ini
+  s_3b7b9cf3cc7a7b::t_9c1b1ec3171c29 1-3
+services/orders/requirements-dev.txt
+  s_3b7b9cf3cc7a7b::t_c97bcdf3159c1b 1-3
+services/orders/requirements.txt
+  s_3b7b9cf3cc7a7b::t_c166bbfb3d7406 1-6
+docker-compose.yml
+  s_3b7b9cf3cc7a7b::t_ab0cb8ae9b1c31 28-53
+services/orders/Dockerfile
+  s_3b7b9cf3cc7a7b::t_4eeb081e0a449d 1-18
+services/orders/broker.py
+  s_3b7b9cf3cc7a7b::t_63fea1cfc6efcc 1-102
+services/orders/db.py
+  s_3b7b9cf3cc7a7b::t_0d61dc4cdcba3d 1-181
+services/orders/main.py
+  s_3b7b9cf3cc7a7b::t_214578bcbadd54 1-156
+services/orders/schema.sql
+  s_3b7b9cf3cc7a7b::t_fb1f414bdc1605 1-39
+services/orders/settings.py
+  s_3b7b9cf3cc7a7b::t_1acd11289ee721 1-31
+services/orders/tasks.py
+  s_3b7b9cf3cc7a7b::t_be1b29093fdd99 1-185
+services/orders/tests/test_orders.py
+  s_3b7b9cf3cc7a7b::t_c1b77a1105113f 1-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "aadd75d0b245c2111233d25c222b1429f86763b8",
+  "prompts": {},
+  "sessions": {
+    "s_3b7b9cf3cc7a7b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f66e29c8-eb41-465c-9835-423481794f9c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
