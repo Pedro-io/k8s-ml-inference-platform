@@ -25,6 +25,32 @@ services:
       timeout: 5s
       retries: 5
 
+  # Recebe lotes, guarda no próprio banco e publica os itens no broker (outbox).
+  orders:
+    build: ./services/orders
+    image: orders:0.1.0
+    environment:
+      ORDERS_DB_HOST: orders-db
+      ORDERS_DB_NAME: orders
+      ORDERS_DB_USER: ${ORDERS_DB_USER}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD}
+      BROKER_HOST: broker
+      BROKER_USER: ${BROKER_USER}
+      BROKER_PASSWORD: ${BROKER_PASSWORD}
+    ports:
+      - "127.0.0.1:8001:8000"
+    # O banco é obrigatório (sem ele nada é gravado); o broker não: os lotes esperam no outbox.
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      broker:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   # Cache de predições: sem persistência em disco e com memória limitada; ao encher, descarta as
   # chaves menos usadas (LRU). Perder o cache não perde dados, só torna as próximas predições mais lentas.
   cache:

@@ -31,12 +31,21 @@ curl -s 127.0.0.1:8000/predict -H 'Content-Type: application/json' -d '{"text": 
 
 Repetir o mesmo texto devolve `"cached": true`: a resposta veio do Redis.
 
+Teste rápido de um lote (assíncrono: a resposta é `202 Accepted` e o resultado é consultado depois):
+
+```sh
+curl -s 127.0.0.1:8001/batches -H 'Content-Type: application/json' \
+     -d '{"items": [{"text": "chegou rápido"}, {"text": "veio quebrado"}]}'
+curl -s 127.0.0.1:8001/batches/<batch_id>
+```
+
 > Use `127.0.0.1` em vez de `localhost` nos testes. As portas são publicadas só em IPv4, e `localhost` costuma
 > resolver primeiro para IPv6 (`::1`); o cliente perde ~200 ms antes de cair para IPv4, inflando as medições.
 
 | Serviço | Endereço | Observação |
 |---|---|---|
 | inference | `localhost:8000` | documentação interativa em `/docs` |
+| orders | `localhost:8001` | API de lotes; documentação interativa em `/docs` |
 | broker (RabbitMQ) | `localhost:15672` | painel de administração |
 | cache (Redis) | `cache:6379` | apenas na rede interna |
 | orders-db (PostgreSQL) | `orders-db:5432` | apenas na rede interna; banco exclusivo do serviço orders |
@@ -68,12 +77,17 @@ estiver configurada, `curl localhost` responde `404 page not found`, vindo do pr
 ### Aplicação no cluster
 
 ```sh
-make k8s-up       # builda as imagens, carrega no kind e aplica k8s/app (namespace ml-platform)
-make k8s-status   # pods, services, rotas e HPA
+make k8s-up       # cria os Secrets a partir do .env, builda as imagens, carrega no kind e aplica k8s/app
+make k8s-status   # pods, services, rotas, HPA e volumes
 make k8s-down     # remove a aplicação (mantém o cluster)
 
 curl -s 127.0.0.1/predict -H 'Content-Type: application/json' -d '{"text": "o pedido chegou rápido"}'
+curl -s 127.0.0.1/batches -H 'Content-Type: application/json' -d '{"items": [{"text": "oi"}]}'
 ```
+
+As senhas do Postgres e do RabbitMQ chegam ao cluster como Secrets criados por `make k8s-secrets` a partir do
+`.env`; nenhum manifesto versionado contém senha. O Postgres e o RabbitMQ rodam como StatefulSet com volume
+persistente: os dados sobrevivem à recriação dos pods.
 
 Para ver o HPA escalar, gere carga em um terminal e acompanhe em outro:
 
@@ -97,10 +111,46 @@ A inferência usa *cache-aside*: procura a predição no Redis antes de calcular
 
 Métrica Prometheus: `cache_lookups_total{result="hit|miss|error|skipped"}` em `/metrics`.
 
+## Lotes assíncronos (orders + RabbitMQ)
+
+O serviço `orders` recebe lotes, guarda no próprio banco (`orders-db`) e entrega os itens ao worker pelo RabbitMQ.
+
+| Rota | O que faz |
+|---|---|
+| `POST /batches` | grava o lote e responde `202 Accepted` com `batch_id` e cabeçalho `Location`; 1 a 1000 itens, textos de 1 a 5000 caracteres |
+| `GET /batches/{batch_id}` | status (`accepted`, `processing`, `completed`), total, concluídos e as predições |
+
+**Outbox transacional.** O `POST` só grava no banco, numa transação. Uma tarefa em segundo plano (o *relay*) publica os
+itens ainda não publicados e marca cada um só depois da confirmação do broker (*publisher confirms*). Se o RabbitMQ
+estiver fora, os lotes continuam sendo aceitos e esperam no banco. Com várias réplicas, `FOR UPDATE SKIP LOCKED`
+impede que duas publiquem os mesmos itens ao mesmo tempo.
+
+**Semântica de entrega: *at-least-once*.** Uma queda entre publicar e marcar pode republicar um item. O consumidor de
+resultados é idempotente: a chave primária `(batch_id, item_id)` de `predictions` faz `INSERT … ON CONFLICT DO
+NOTHING` ignorar a reentrega.
+
+**Topologia do RabbitMQ** (declarada por quem a usa, sempre com os mesmos argumentos):
+
+| Fila | De → para | Destino de mensagens ruins |
+|---|---|---|
+| `batch.requests` | orders → worker | `batch.requests.dlq` |
+| `batch.results` | worker → orders | `batch.results.dlq` |
+
+As filas são *quorum queues* duráveis com limite de 3 entregas: uma mensagem que falha repetidamente vai para a DLQ em
+vez de circular para sempre. Mensagens inválidas (JSON malformado, rótulo desconhecido, item inexistente) são
+rejeitadas sem nova tentativa e vão direto para a DLQ.
+
+**Readiness.** O banco é obrigatório para o `orders`: sem ele, `/readyz` responde `503` e o pod sai do balanceamento.
+O broker não é: os lotes esperam no outbox. `/readyz` informa `"database"` e `"broker"`.
+
+Métricas: `orders_batches_created_total`, `orders_items_published_total`, `orders_results_total{outcome=…}`.
+
 ## Testes
 
+Cada serviço tem testes unitários que não precisam de Redis, Postgres nem RabbitMQ rodando:
+
 ```sh
-cd services/inference
+cd services/inference   # ou services/orders
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```
@@ -112,5 +162,5 @@ services/      um diretório por serviço (Dockerfile + código)
 k8s/cluster/   configuração do cluster kind, do Traefik e do metrics-server
 k8s/app/       manifestos da aplicação (Kustomize), um diretório por serviço
 tools/         gerador de carga
-proposta/   proposta de arquitetura (Checkpoint 1)
+proposta/      proposta de arquitetura (Checkpoint 1)
 ```

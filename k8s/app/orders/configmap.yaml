@@ -1,0 +1,13 @@
+# Configuração não sensível do orders. Usuários e senhas ficam nos Secrets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orders-config
+  labels:
+    app: orders
+data:
+  ORDERS_DB_HOST: "orders-db"
+  ORDERS_DB_NAME: "orders"
+  BROKER_HOST: "broker"
+  MAX_ITEMS_PER_BATCH: "1000"
+  LOG_LEVEL: "INFO"

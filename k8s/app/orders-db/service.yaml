@@ -1,0 +1,15 @@
+# Endereço interno do banco: orders-db:5432 (mesmo nome do Docker Compose).
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-db
+  labels:
+    app: orders-db
+spec:
+  type: ClusterIP
+  selector:
+    app: orders-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

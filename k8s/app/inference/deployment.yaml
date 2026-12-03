@@ -20,6 +20,9 @@ spec:
       labels:
         app: inference
     spec:
+      # Não injeta variáveis <SERVICE>_PORT=tcp://... de cada Service do namespace: elas colidem
+      # com as nossas (o Service orders-db geraria ORDERS_DB_PORT). Os serviços se acham por DNS.
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

@@ -1,0 +1,69 @@
+# Serviço orders (API de lotes). Duas réplicas: tolera a queda de uma. As réplicas dividem o
+# trabalho do outbox sem conflito (FOR UPDATE SKIP LOCKED no Postgres).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+  labels:
+    app: orders
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: orders
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: orders
+    spec:
+      # Não injeta variáveis <SERVICE>_PORT=tcp://... de cada Service do namespace: elas colidem
+      # com as nossas (o Service orders-db geraria ORDERS_DB_PORT). Os serviços se acham por DNS.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: orders
+          image: orders:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: orders-config
+            - secretRef:
+                name: orders-db-credentials
+            - secretRef:
+                name: broker-credentials
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          # O banco é obrigatório: sem ele o pod sai do balanceamento (o broker não é).
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5

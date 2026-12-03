@@ -1,0 +1,6 @@
+fastapi==0.143.2
+uvicorn==0.54.0
+prometheus-client==0.26.0
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
+aio-pika==10.2.3

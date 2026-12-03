@@ -13,9 +13,10 @@ KUBECTL             := kubectl --context kind-$(CLUSTER)
 HELM                := helm --kube-context kind-$(CLUSTER)
 
 # Imagens da aplicação (tag fixa; trocar a cada versão e recarregar no cluster).
-IMAGES := inference:0.2.0
+IMAGES    := inference:0.2.0 orders:0.1.0
+NAMESPACE := ml-platform
 
-.PHONY: help env up down clean ps logs cluster cluster-status cluster-delete context k8s-up k8s-down k8s-status
+.PHONY: help env up down clean ps logs cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-15s %s\n", $$1, $$2}'
@@ -61,14 +62,28 @@ context: ## Aponta o kubectl (e o k9s) para o cluster kind, no namespace da apli
 cluster-delete: ## Apaga o cluster kind
 	kind delete cluster --name $(CLUSTER)
 
-k8s-up: env ## Builda as imagens, carrega no kind e aplica a aplicação (requer make cluster)
+k8s-secrets: env ## Cria/atualiza os Secrets do cluster a partir do .env (senhas nunca vão para o Git)
+	$(KUBECTL) apply -f k8s/app/namespace.yaml
+	@set -a && . ./.env && set +a && \
+	$(KUBECTL) -n $(NAMESPACE) create secret generic orders-db-credentials \
+		--from-literal=ORDERS_DB_USER="$$ORDERS_DB_USER" --from-literal=ORDERS_DB_PASSWORD="$$ORDERS_DB_PASSWORD" \
+		--dry-run=client -o yaml | $(KUBECTL) apply -f - && \
+	$(KUBECTL) -n $(NAMESPACE) create secret generic broker-credentials \
+		--from-literal=BROKER_USER="$$BROKER_USER" --from-literal=BROKER_PASSWORD="$$BROKER_PASSWORD" \
+		--dry-run=client -o yaml | $(KUBECTL) apply -f -
+
+k8s-up: k8s-secrets ## Builda as imagens, carrega no kind e aplica a aplicação (requer make cluster)
 	$(COMPOSE) build
 	kind load docker-image $(IMAGES) --name $(CLUSTER)
 	$(KUBECTL) apply -k k8s/app
-	$(KUBECTL) -n ml-platform rollout status deployment/inference --timeout=120s
+	$(KUBECTL) -n $(NAMESPACE) rollout status statefulset/orders-db --timeout=180s
+	$(KUBECTL) -n $(NAMESPACE) rollout status statefulset/broker --timeout=180s
+	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/cache --timeout=120s
+	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/inference --timeout=120s
+	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/orders --timeout=180s
 
 k8s-down: ## Remove a aplicação do cluster (mantém o cluster)
 	$(KUBECTL) delete -k k8s/app --ignore-not-found
 
-k8s-status: ## Mostra pods, services, rotas e HPA da aplicação
-	$(KUBECTL) -n ml-platform get pods,svc,httproute,hpa
+k8s-status: ## Mostra pods, services, rotas, HPA e volumes da aplicação
+	$(KUBECTL) -n $(NAMESPACE) get pods,svc,httproute,hpa,pvc

@@ -1,0 +1,18 @@
+# Endereço interno do RabbitMQ: broker:5672 (AMQP) e broker:15672 (painel de administração).
+apiVersion: v1
+kind: Service
+metadata:
+  name: broker
+  labels:
+    app: broker
+spec:
+  type: ClusterIP
+  selector:
+    app: broker
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+    - name: management
+      port: 15672
+      targetPort: management
