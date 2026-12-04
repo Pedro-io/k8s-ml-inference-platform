@@ -1,0 +1,6 @@
+__pycache__/
+.venv/
+tests/
+.pytest_cache/
+requirements-dev.txt
+pytest.ini

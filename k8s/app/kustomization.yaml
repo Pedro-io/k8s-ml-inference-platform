@@ -14,15 +14,19 @@ resources:
   - orders-db/service.yaml
   - broker/statefulset.yaml
   - broker/service.yaml
-  # serviços da aplicação
+  # porta de entrada única (a única HTTPRoute pública)
+  - gateway/configmap.yaml
+  - gateway/deployment.yaml
+  - gateway/service.yaml
+  - gateway/httproute.yaml
+  - gateway/hpa.yaml
+  # serviços da aplicação (sem rota pública: só o gateway os acessa)
   - inference/configmap.yaml
   - inference/deployment.yaml
   - inference/service.yaml
-  - inference/httproute.yaml
   - inference/hpa.yaml
   - orders/configmap.yaml
   - orders/deployment.yaml
   - orders/service.yaml
-  - orders/httproute.yaml
   - worker/configmap.yaml
   - worker/deployment.yaml

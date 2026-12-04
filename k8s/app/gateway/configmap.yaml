@@ -1,0 +1,20 @@
+# Configuração não sensível do gateway. A chave dos JWT e as credenciais do cliente ficam no
+# Secret gateway-credentials (criado pelo Makefile a partir do .env).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-config
+  labels:
+    app: gateway
+data:
+  INFERENCE_URL: "http://inference"
+  ORDERS_URL: "http://orders"
+  UPSTREAM_TIMEOUT_SECONDS: "5"
+  # Banco 1 do Redis: contadores de rate limit (o banco 0 é o cache de predições).
+  REDIS_URL: "redis://cache:6379/1"
+  # Alto o bastante para o teste de carga do HPA (~200 req/s). Para demonstrar o 429, reduza.
+  RATE_LIMIT_PER_MINUTE: "60000"
+  TOKEN_RATE_LIMIT_PER_MINUTE: "30"
+  JWT_TTL_SECONDS: "900"
+  METRICS_PORT: "9000"
+  LOG_LEVEL: "INFO"

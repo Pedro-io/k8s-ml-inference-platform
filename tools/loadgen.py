@@ -2,6 +2,9 @@
 
 Use it to put the inference service under load and watch the HPA scale out:
     python tools/loadgen.py --url http://localhost:8000/predict --duration 120
+
+Through the gateway, pass an access token (see the README to get one):
+    python tools/loadgen.py --url http://127.0.0.1/predict --token "$TOKEN"
 """
 
 import argparse
@@ -13,13 +16,11 @@ import time
 import urllib.request
 
 
-def worker(url, deadline, unique, latencies, errors, lock):
+def worker(url, deadline, unique, latencies, errors, lock, headers):
     while time.monotonic() < deadline:
         text = f"sample {random.randrange(unique)}"
         body = json.dumps({"text": text}).encode()
-        request = urllib.request.Request(
-            url, data=body, headers={"Content-Type": "application/json"}
-        )
+        request = urllib.request.Request(url, data=body, headers=headers)
         start = time.perf_counter()
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
@@ -43,14 +44,20 @@ def main():
         default=1000,
         help="distinct inputs; fewer inputs mean more cache hits",
     )
+    parser.add_argument(
+        "--token", default="", help="access token sent as 'Authorization: Bearer'"
+    )
     args = parser.parse_args()
+    headers = {"Content-Type": "application/json"}
+    if args.token:
+        headers["Authorization"] = f"Bearer {args.token}"
 
     latencies, errors, lock = [], [], threading.Lock()
     deadline = time.monotonic() + args.duration
     threads = [
         threading.Thread(
             target=worker,
-            args=(args.url, deadline, args.unique, latencies, errors, lock),
+            args=(args.url, deadline, args.unique, latencies, errors, lock, headers),
         )
         for _ in range(args.concurrency)
     ]

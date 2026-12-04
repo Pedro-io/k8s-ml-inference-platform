@@ -23,29 +23,40 @@ make ps        # estado dos contêineres
 make down      # para tudo (make clean também apaga os dados)
 ```
 
-Teste rápido da inferência:
+Toda chamada passa pelo **gateway** (`127.0.0.1:8080`) e exige um token. Obtenha um com as credenciais do `.env`:
 
 ```sh
-curl -s 127.0.0.1:8000/predict -H 'Content-Type: application/json' -d '{"text": "o pedido chegou rápido"}'
+set -a; . ./.env; set +a
+TOKEN=$(curl -s 127.0.0.1:8080/token -d grant_type=client_credentials \
+        -d client_id="$GATEWAY_CLIENT_ID" --data-urlencode client_secret="$GATEWAY_CLIENT_SECRET" \
+        | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
 ```
 
-Repetir o mesmo texto devolve `"cached": true`: a resposta veio do Redis.
-
-Teste rápido de um lote (assíncrono: a resposta é `202 Accepted` e o resultado é consultado depois):
+Predição síncrona (repetir o mesmo texto devolve `"cached": true`: a resposta veio do Redis):
 
 ```sh
-curl -s 127.0.0.1:8001/batches -H 'Content-Type: application/json' \
+curl -s 127.0.0.1:8080/predict -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -d '{"text": "o pedido chegou rápido"}'
+```
+
+Lote assíncrono (a resposta é `202 Accepted`; o resultado é consultado depois):
+
+```sh
+curl -s 127.0.0.1:8080/batches -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
      -d '{"items": [{"text": "chegou rápido"}, {"text": "veio quebrado"}]}'
-curl -s 127.0.0.1:8001/batches/<batch_id>
+curl -s 127.0.0.1:8080/batches/<batch_id> -H "Authorization: Bearer $TOKEN"
 ```
+
+Sem token, ou com token inválido, a resposta é `401`. O contrato da API está em `http://127.0.0.1:8080/docs`.
 
 > Use `127.0.0.1` em vez de `localhost` nos testes. As portas são publicadas só em IPv4, e `localhost` costuma
 > resolver primeiro para IPv6 (`::1`); o cliente perde ~200 ms antes de cair para IPv4, inflando as medições.
 
 | Serviço | Endereço | Observação |
 |---|---|---|
-| inference | `localhost:8000` | documentação interativa em `/docs` |
-| orders | `localhost:8001` | API de lotes; documentação interativa em `/docs` |
+| gateway | `localhost:8080` | **única entrada da API**; contrato público em `/docs` |
+| inference | `inference:8000` | apenas na rede interna (acesso pelo gateway) |
+| orders | `orders:8000` | apenas na rede interna (acesso pelo gateway) |
 | worker (2 réplicas) | sem porta publicada | consome a fila; só expõe `/healthz`, `/readyz` e `/metrics` internamente |
 | broker (RabbitMQ) | `localhost:15672` | painel de administração |
 | cache (Redis) | `cache:6379` | apenas na rede interna |
@@ -72,8 +83,9 @@ nada é aplicado ou apagado fora do cluster local.
 | Traefik (chart 42.4.1) | v3.7.19 | controlador de entrada; escuta em `localhost:80` |
 | metrics-server (chart 3.14.0) | v0.9.0 | métricas de CPU e memória usadas pelo HPA |
 
-As portas 80 e 443 da máquina (apenas `127.0.0.1`) são ligadas ao Traefik dentro do cluster. Enquanto nenhuma rota
-estiver configurada, `curl localhost` responde `404 page not found`, vindo do próprio Traefik.
+As portas 80 e 443 da máquina (apenas `127.0.0.1`) são ligadas ao Traefik dentro do cluster. A única rota pública
+(HTTPRoute) leva ao gateway, e só nos caminhos do contrato (`/token`, `/predict`, `/batches`, `/docs`,
+`/openapi.json`); qualquer outro caminho responde `404 page not found`, vindo do próprio Traefik.
 
 ### Aplicação no cluster
 
@@ -82,20 +94,36 @@ make k8s-up       # cria os Secrets a partir do .env, builda as imagens, carrega
 make k8s-status   # pods, services, rotas, HPA e volumes
 make k8s-down     # remove a aplicação (mantém o cluster)
 
-curl -s 127.0.0.1/predict -H 'Content-Type: application/json' -d '{"text": "o pedido chegou rápido"}'
-curl -s 127.0.0.1/batches -H 'Content-Type: application/json' -d '{"items": [{"text": "oi"}]}'
+# mesmo fluxo do Compose, na porta 80: obtenha o TOKEN em 127.0.0.1/token
+curl -s 127.0.0.1/predict -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"text": "oi"}'
 ```
 
-As senhas do Postgres e do RabbitMQ chegam ao cluster como Secrets criados por `make k8s-secrets` a partir do
-`.env`; nenhum manifesto versionado contém senha. O Postgres e o RabbitMQ rodam como StatefulSet com volume
+As senhas do Postgres e do RabbitMQ, a chave dos JWT e as credenciais do cliente chegam ao cluster como Secrets
+criados por `make k8s-secrets` a partir do `.env`; nenhum manifesto versionado contém senha. O Postgres e o RabbitMQ rodam como StatefulSet com volume
 persistente: os dados sobrevivem à recriação dos pods.
 
 Para ver o HPA escalar, gere carga em um terminal e acompanhe em outro:
 
 ```sh
-python3 tools/loadgen.py --url http://127.0.0.1/predict --concurrency 16 --duration 180
-kubectl -n ml-platform get hpa inference -w
+python3 tools/loadgen.py --url http://127.0.0.1/predict --token "$TOKEN" --concurrency 16 --duration 180
+kubectl --context kind-sdcn -n ml-platform get hpa -w
 ```
+
+## Gateway (entrada única)
+
+| Proteção | Como |
+|---|---|
+| Autenticação | OAuth 2.0 *client credentials*: `POST /token` (formulário `grant_type`, `client_id`, `client_secret`) devolve um JWT HS256 de 15 min com `iss`, `aud`, `exp`. Toda rota protegida confere assinatura, validade, emissor e público; `alg: none` e outros algoritmos são recusados. Sem token válido: `401` |
+| Rotas explícitas | só `POST /predict`, `POST /batches` e `GET /batches/{id}` são encaminhadas; nada de proxy genérico |
+| Validação na borda | o corpo é validado com os mesmos limites dos serviços antes de seguir; corpo acima de 6 MB: `413` |
+| Rate limit | janela fixa de 1 minuto por cliente, contada no Redis (compartilhada entre réplicas); `/token` limitado a 30/min por `client_id`; excesso: `429` com `Retry-After`. Sem Redis, libera (*fail open*) |
+| Erros internos | timeout de 5 s; falha ou 5xx de um serviço interno vira `504`/`502` genérico, sem detalhe interno |
+| Cabeçalhos | `Content-Security-Policy`, `X-Frame-Options: DENY`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `X-Request-ID`; sem cabeçalho `server` |
+| CORS | fechado (nenhuma origem de navegador autorizada) |
+| Métricas | porta separada (9000), sem rota pública |
+
+Comparação de credenciais em tempo constante (`hmac.compare_digest`): o tempo de resposta não revela quantos
+caracteres de um segredo chutado estavam certos.
 
 ## Cache de predições (Redis)
 
@@ -174,7 +202,7 @@ Métricas: `orders_batches_created_total`, `orders_items_published_total`, `orde
 Cada serviço tem testes unitários que não precisam de Redis, Postgres nem RabbitMQ rodando:
 
 ```sh
-cd services/inference   # ou services/orders, services/worker
+cd services/inference   # ou services/orders, services/worker, services/gateway
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```

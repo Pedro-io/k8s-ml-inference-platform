@@ -1,10 +1,34 @@
 # Ambiente de desenvolvimento (Docker Compose).
 # A demonstração final roda no Kubernetes (kind); o Compose serve para desenvolver e para o Checkpoint 2.
-# Só as portas de entrada são publicadas, e apenas em 127.0.0.1. Os serviços se encontram pelo nome
-# na rede do Compose (cache:6379, broker:5672, orders-db:5432).
+# O gateway é a única entrada da API (127.0.0.1:8080); fora ele, só o painel do RabbitMQ é publicado.
+# Os serviços se encontram pelo nome na rede do Compose (inference:8000, orders:8000, cache:6379...).
 name: ml-inference-platform
 
 services:
+  # Porta de entrada única: autentica (JWT), limita a taxa e encaminha para inference e orders.
+  gateway:
+    build: ./services/gateway
+    image: gateway:0.1.0
+    environment:
+      INFERENCE_URL: http://inference:8000
+      ORDERS_URL: http://orders:8000
+      REDIS_URL: redis://cache:6379/1
+      JWT_SECRET: ${JWT_SECRET}
+      GATEWAY_CLIENT_ID: ${GATEWAY_CLIENT_ID}
+      GATEWAY_CLIENT_SECRET: ${GATEWAY_CLIENT_SECRET}
+    ports:
+      - "127.0.0.1:8080:8000"
+    depends_on:
+      inference:
+        condition: service_started
+      orders:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   inference:
     build: ./services/inference
     image: inference:0.2.0
@@ -13,8 +37,7 @@ services:
       CPU_WORK_MS: ${CPU_WORK_MS}
       REDIS_URL: redis://cache:6379/0
       CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS}
-    ports:
-      - "127.0.0.1:8000:8000"
+    # Sem porta publicada: acesso só pelo gateway.
     # O cache é opcional (a inferência funciona sem ele): basta o contêiner ter iniciado.
     depends_on:
       cache:
@@ -37,8 +60,7 @@ services:
       BROKER_HOST: broker
       BROKER_USER: ${BROKER_USER}
       BROKER_PASSWORD: ${BROKER_PASSWORD}
-    ports:
-      - "127.0.0.1:8001:8000"
+    # Sem porta publicada: acesso só pelo gateway.
     # O banco é obrigatório (sem ele nada é gravado); o broker não: os lotes esperam no outbox.
     depends_on:
       orders-db:

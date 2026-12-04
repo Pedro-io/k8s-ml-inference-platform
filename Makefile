@@ -13,7 +13,7 @@ KUBECTL             := kubectl --context kind-$(CLUSTER)
 HELM                := helm --kube-context kind-$(CLUSTER)
 
 # Imagens da aplicação (tag fixa; trocar a cada versão e recarregar no cluster).
-IMAGES    := inference:0.2.0 orders:0.1.1 worker:0.1.0
+IMAGES    := gateway:0.1.0 inference:0.2.0 orders:0.1.1 worker:0.1.0
 NAMESPACE := ml-platform
 
 .PHONY: help env up down clean ps logs cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status
@@ -70,6 +70,10 @@ k8s-secrets: env ## Cria/atualiza os Secrets do cluster a partir do .env (senhas
 		--dry-run=client -o yaml | $(KUBECTL) apply -f - && \
 	$(KUBECTL) -n $(NAMESPACE) create secret generic broker-credentials \
 		--from-literal=BROKER_USER="$$BROKER_USER" --from-literal=BROKER_PASSWORD="$$BROKER_PASSWORD" \
+		--dry-run=client -o yaml | $(KUBECTL) apply -f - && \
+	$(KUBECTL) -n $(NAMESPACE) create secret generic gateway-credentials \
+		--from-literal=JWT_SECRET="$$JWT_SECRET" --from-literal=GATEWAY_CLIENT_ID="$$GATEWAY_CLIENT_ID" \
+		--from-literal=GATEWAY_CLIENT_SECRET="$$GATEWAY_CLIENT_SECRET" \
 		--dry-run=client -o yaml | $(KUBECTL) apply -f -
 
 k8s-up: k8s-secrets ## Builda as imagens, carrega no kind e aplica a aplicação (requer make cluster)
@@ -82,6 +86,7 @@ k8s-up: k8s-secrets ## Builda as imagens, carrega no kind e aplica a aplicação
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/inference --timeout=120s
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/orders --timeout=180s
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/worker --timeout=120s
+	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/gateway --timeout=120s
 
 k8s-down: ## Remove a aplicação do cluster (mantém o cluster)
 	$(KUBECTL) delete -k k8s/app --ignore-not-found
