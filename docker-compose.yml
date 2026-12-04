@@ -28,7 +28,7 @@ services:
   # Recebe lotes, guarda no próprio banco e publica os itens no broker (outbox).
   orders:
     build: ./services/orders
-    image: orders:0.1.0
+    image: orders:0.1.1
     environment:
       ORDERS_DB_HOST: orders-db
       ORDERS_DB_NAME: orders
@@ -44,6 +44,29 @@ services:
       orders-db:
         condition: service_healthy
       broker:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Consome os itens da fila, chama a inferência e devolve o resultado pela fila. Sem banco (stateless).
+  # Duas réplicas dividem a fila; nenhuma porta publicada (só /healthz, /readyz e /metrics internos).
+  worker:
+    build: ./services/worker
+    image: worker:0.1.0
+    deploy:
+      replicas: 2
+    environment:
+      BROKER_HOST: broker
+      BROKER_USER: ${BROKER_USER}
+      BROKER_PASSWORD: ${BROKER_PASSWORD}
+      INFERENCE_URL: http://inference:8000
+    depends_on:
+      broker:
+        condition: service_healthy
+      inference:
         condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=2)"]

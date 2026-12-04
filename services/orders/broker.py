@@ -17,10 +17,11 @@ rejected without requeue and go straight to the DLQ.
 """
 
 import asyncio
+import contextlib
 import logging
 
 import aio_pika
-from aio_pika.abc import AbstractChannel, AbstractRobustConnection
+from aio_pika.abc import AbstractChannel, AbstractConnection
 
 import settings
 
@@ -61,20 +62,28 @@ async def declare_topology(channel: AbstractChannel) -> None:
 
 
 class Broker:
-    """Lazily opened, self-healing connection to RabbitMQ.
+    """Connection to RabbitMQ, opened lazily and reopened after a failure.
 
-    The service starts even when RabbitMQ is down: batches are kept in the
-    outbox and the connection is retried by whoever needs it.
+    A plain (non-robust) connection plus our own reconnect loops: when the
+    broker goes away, the connection closes, consumers notice it through
+    wait_closed() and start over with a fresh connection and channel. This is
+    more predictable than the library's automatic consumer restoration, which
+    left a consumer silently stuck after a broker restart.
     """
 
     def __init__(self) -> None:
-        self._connection: AbstractRobustConnection | None = None
+        self._connection: AbstractConnection | None = None
         self._lock = asyncio.Lock()
 
-    async def connection(self) -> AbstractRobustConnection:
+    async def connection(self) -> AbstractConnection:
         async with self._lock:
-            if self._connection is None or self._connection.is_closed:
-                connection = await aio_pika.connect_robust(
+            # A connection dropped by the broker is not "closed" until we close it;
+            # only its `connected` event is cleared. So test `connected` instead.
+            if not self.connected:
+                if self._connection is not None:
+                    with contextlib.suppress(Exception):
+                        await self._connection.close()
+                connection = await aio_pika.connect(
                     host=settings.BROKER_HOST,
                     port=settings.BROKER_PORT,
                     login=settings.BROKER_USER,
@@ -87,10 +96,21 @@ class Broker:
                 log.info("connected to the broker and declared the topology")
             return self._connection
 
+    @staticmethod
+    async def wait_closed(connection: AbstractConnection, channel: AbstractChannel) -> None:
+        """Return when the channel or its connection closes (broker gone, etc.)."""
+        waiters = [
+            asyncio.ensure_future(channel.closed()),
+            asyncio.ensure_future(connection.closed()),
+        ]
+        try:
+            await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiter in waiters:
+                waiter.cancel()
+
     @property
     def connected(self) -> bool:
-        # A robust connection is never "closed" while it reconnects; its
-        # `connected` event is what is cleared while the broker is unreachable.
         return (
             self._connection is not None
             and not self._connection.is_closed
@@ -98,5 +118,5 @@ class Broker:
         )
 
     async def close(self) -> None:
-        if self._connection is not None:
+        if self._connection is not None and not self._connection.is_closed:
             await self._connection.close()

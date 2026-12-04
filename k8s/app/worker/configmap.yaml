@@ -1,0 +1,18 @@
+# Configuração não sensível do worker. Usuário e senha do broker vêm do Secret broker-credentials.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: worker-config
+  labels:
+    app: worker
+data:
+  BROKER_HOST: "broker"
+  INFERENCE_URL: "http://inference"
+  PREFETCH_COUNT: "10"
+  # Toda chamada à inferência tem limite de tempo; falhas temporárias são repetidas com
+  # backoff exponencial e jitter (0,5 s, 1 s, 2 s, 4 s... até 8 s).
+  INFERENCE_TIMEOUT_SECONDS: "2"
+  INFERENCE_MAX_ATTEMPTS: "5"
+  RETRY_BASE_SECONDS: "0.5"
+  RETRY_MAX_SECONDS: "8"
+  LOG_LEVEL: "INFO"

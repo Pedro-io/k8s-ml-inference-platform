@@ -46,6 +46,7 @@ curl -s 127.0.0.1:8001/batches/<batch_id>
 |---|---|---|
 | inference | `localhost:8000` | documentação interativa em `/docs` |
 | orders | `localhost:8001` | API de lotes; documentação interativa em `/docs` |
+| worker (2 réplicas) | sem porta publicada | consome a fila; só expõe `/healthz`, `/readyz` e `/metrics` internamente |
 | broker (RabbitMQ) | `localhost:15672` | painel de administração |
 | cache (Redis) | `cache:6379` | apenas na rede interna |
 | orders-db (PostgreSQL) | `orders-db:5432` | apenas na rede interna; banco exclusivo do serviço orders |
@@ -111,9 +112,15 @@ A inferência usa *cache-aside*: procura a predição no Redis antes de calcular
 
 Métrica Prometheus: `cache_lookups_total{result="hit|miss|error|skipped"}` em `/metrics`.
 
-## Lotes assíncronos (orders + RabbitMQ)
+## Lotes assíncronos (orders + RabbitMQ + worker)
+
+```
+POST /batches → orders (grava no orders-db) → batch.requests → worker → POST /predict (inference)
+             → batch.results → orders (grava a predição) ← GET /batches/{id}
+```
 
 O serviço `orders` recebe lotes, guarda no próprio banco (`orders-db`) e entrega os itens ao worker pelo RabbitMQ.
+O worker não tem banco: devolve o resultado pela fila, e quem grava o histórico é o dono dos dados (`orders`).
 
 | Rota | O que faz |
 |---|---|
@@ -140,17 +147,34 @@ As filas são *quorum queues* duráveis com limite de 3 entregas: uma mensagem q
 vez de circular para sempre. Mensagens inválidas (JSON malformado, rótulo desconhecido, item inexistente) são
 rejeitadas sem nova tentativa e vão direto para a DLQ.
 
+**Worker: falhas permanentes e temporárias.**
+
+| Situação | O que o worker faz |
+|---|---|
+| mensagem malformada | rejeita sem nova tentativa → DLQ |
+| a inferência recusa o texto (4xx) | rejeita sem nova tentativa → DLQ (tentar de novo não adianta) |
+| inferência lenta ou fora (timeout de 2 s, conexão recusada, 5xx) | até 5 tentativas com backoff exponencial e *jitter* (0,5 s, 1 s, 2 s, 4 s, limite 8 s); se esgotar, devolve a mensagem à fila; após 3 entregas, DLQ |
+| sucesso | publica o resultado, espera a confirmação do broker e só então confirma (*ack*) a mensagem de entrada |
+
+Se o worker cair entre publicar o resultado e confirmar a entrada, a mensagem volta para a fila e é processada de
+novo (agora um *hit* no cache da inferência); o `orders` ignora o resultado repetido. Cada worker processa até 10
+mensagens ao mesmo tempo (`PREFETCH_COUNT`).
+
+**Reconexão ao broker.** `orders` e `worker` usam conexão AMQP simples com laços de reconexão próprios: quando o
+RabbitMQ cai, o consumidor percebe o fechamento da conexão, reconecta com backoff e volta a consumir.
+
 **Readiness.** O banco é obrigatório para o `orders`: sem ele, `/readyz` responde `503` e o pod sai do balanceamento.
 O broker não é: os lotes esperam no outbox. `/readyz` informa `"database"` e `"broker"`.
 
-Métricas: `orders_batches_created_total`, `orders_items_published_total`, `orders_results_total{outcome=…}`.
+Métricas: `orders_batches_created_total`, `orders_items_published_total`, `orders_results_total{outcome=…}`,
+`worker_messages_total{outcome=…}`, `worker_inference_attempts_total{result=…}`, `worker_inference_call_seconds`.
 
 ## Testes
 
 Cada serviço tem testes unitários que não precisam de Redis, Postgres nem RabbitMQ rodando:
 
 ```sh
-cd services/inference   # ou services/orders
+cd services/inference   # ou services/orders, services/worker
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```

@@ -1,0 +1,69 @@
+# Worker: consome batch.requests, chama a inferência e publica em batch.results.
+# Stateless e sem tráfego de entrada (o trabalho chega pela fila), por isso não tem Service
+# nem rota. Duas réplicas dividem a fila; a porta http só expõe /healthz, /readyz e /metrics.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels:
+    app: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: worker
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # Ao parar, o pod tem tempo de terminar as mensagens em andamento; as não confirmadas
+      # voltam para a fila e outro worker as processa.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: worker
+          image: worker:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: worker-config
+            - secretRef:
+                name: broker-credentials
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          # Pronto = conectado ao broker (sem ele não há trabalho).
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5

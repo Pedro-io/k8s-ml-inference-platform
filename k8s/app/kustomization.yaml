@@ -24,3 +24,5 @@ resources:
   - orders/deployment.yaml
   - orders/service.yaml
   - orders/httproute.yaml
+  - worker/configmap.yaml
+  - worker/deployment.yaml

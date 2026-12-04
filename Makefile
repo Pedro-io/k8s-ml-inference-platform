@@ -13,7 +13,7 @@ KUBECTL             := kubectl --context kind-$(CLUSTER)
 HELM                := helm --kube-context kind-$(CLUSTER)
 
 # Imagens da aplicação (tag fixa; trocar a cada versão e recarregar no cluster).
-IMAGES    := inference:0.2.0 orders:0.1.0
+IMAGES    := inference:0.2.0 orders:0.1.1 worker:0.1.0
 NAMESPACE := ml-platform
 
 .PHONY: help env up down clean ps logs cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status
@@ -81,6 +81,7 @@ k8s-up: k8s-secrets ## Builda as imagens, carrega no kind e aplica a aplicação
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/cache --timeout=120s
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/inference --timeout=120s
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/orders --timeout=180s
+	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/worker --timeout=120s
 
 k8s-down: ## Remove a aplicação do cluster (mantém o cluster)
 	$(KUBECTL) delete -k k8s/app --ignore-not-found

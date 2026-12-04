@@ -169,11 +169,22 @@ async def consume_results(pool: AsyncConnectionPool, broker: Broker) -> None:
             async with connection.channel() as channel:
                 await channel.set_qos(prefetch_count=20)
                 queue = await channel.get_queue(RESULTS_QUEUE, ensure=False)
+
+                async def on_message(message) -> None:
+                    try:
+                        await handle_result(pool, message)
+                    except Exception:
+                        # Not acked: the broker redelivers it. Never let one
+                        # message stop the consumer.
+                        log.exception("unexpected error on %s", message.message_id)
+
+                await queue.consume(on_message)
                 log.info("consuming %s", RESULTS_QUEUE)
                 backoff = 1.0
-                async with queue.iterator() as messages:
-                    async for message in messages:
-                        await handle_result(pool, message)
+                # Block until the broker connection (or channel) goes away,
+                # then loop: reconnect and consume again.
+                await broker.wait_closed(connection, channel)
+                log.warning("broker connection lost; reconnecting the results consumer")
         except asyncio.CancelledError:
             raise
         except Exception as error:
