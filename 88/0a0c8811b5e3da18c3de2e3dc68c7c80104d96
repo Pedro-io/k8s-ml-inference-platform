@@ -1,0 +1,59 @@
+.env.example
+  s_3b7b9cf3cc7a7b::t_e85eac046b4627 17-24
+Makefile
+  s_3b7b9cf3cc7a7b::t_b312a2e62bf729 16,73-76,89
+README.md
+  s_3b7b9cf3cc7a7b::t_68b75d0a5a8d7d 26,29-32,35,37-42,45,47,50-51,57-59,86-88,97-98,101-102,108-109,112-127,205
+docker-compose.yml
+  s_3b7b9cf3cc7a7b::t_ed8a9acfce4ab7 3-4,8-31,40,63
+k8s/app/kustomization.yaml
+  s_3b7b9cf3cc7a7b::t_39cabc8b1c374c 17-23
+services/gateway/.dockerignore
+  s_3b7b9cf3cc7a7b::t_10f8a68da32e58 1-6
+services/gateway/Dockerfile
+  s_3b7b9cf3cc7a7b::t_63a14598945271 1-19
+services/gateway/main.py
+  s_3b7b9cf3cc7a7b::t_7f9edd0f58e897 1-298
+services/gateway/pytest.ini
+  s_3b7b9cf3cc7a7b::t_b35b688f66b313 1-3
+services/gateway/requirements-dev.txt
+  s_3b7b9cf3cc7a7b::t_ad2ac90c032531 1-2
+services/gateway/requirements.txt
+  s_3b7b9cf3cc7a7b::t_f3c3d5178a548b 1-7
+services/gateway/settings.py
+  s_3b7b9cf3cc7a7b::t_00413bdf2f7009 1-42
+services/gateway/tests/test_gateway.py
+  s_3b7b9cf3cc7a7b::t_377c72bdd3bcd6 1-242
+tools/loadgen.py
+  s_3b7b9cf3cc7a7b::t_08f2e2f6f01782 5-7,19,23,47-49,51-53,60
+k8s/app/gateway/configmap.yaml
+  s_3b7b9cf3cc7a7b::t_a869c89b562608 1-20
+k8s/app/gateway/deployment.yaml
+  s_3b7b9cf3cc7a7b::t_d11dc9b85bbe40 1-66
+k8s/app/gateway/hpa.yaml
+  s_3b7b9cf3cc7a7b::t_5dacd4cccbbf21 1-25
+k8s/app/gateway/httproute.yaml
+  s_3b7b9cf3cc7a7b::t_40710682f1c83a 1-2,6,8,15-19,21
+k8s/app/gateway/service.yaml
+  s_3b7b9cf3cc7a7b::t_ed3e938571d8f6 1-2,4,6,8-18
+services/gateway/auth.py
+  s_3b7b9cf3cc7a7b::t_f664226d510bcf 1-73
+services/gateway/ratelimit.py
+  s_3b7b9cf3cc7a7b::t_08a13b0ac6b1cc 1-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "880a0c8811b5e3da18c3de2e3dc68c7c80104d96",
+  "prompts": {},
+  "sessions": {
+    "s_3b7b9cf3cc7a7b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f66e29c8-eb41-465c-9835-423481794f9c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
