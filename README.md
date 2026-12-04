@@ -1,19 +1,39 @@
 # k8s-ml-inference-platform
 
 Plataforma distribuída de inferência de aprendizado de máquina, desenvolvida como Projeto Integrador da disciplina
-Sistemas Distribuídos e Computação em Nuvem (PUC Minas). O sistema recebe pedidos de predição de sentimento de forma
-síncrona, processa lotes de forma assíncrona por um broker de mensagens e roda em Kubernetes com escala automática.
+Sistemas Distribuídos e Computação em Nuvem (PUC Minas). O sistema classifica o sentimento de textos
+(`negative`, `neutral`, `positive`): atende predições síncronas, processa lotes de forma assíncrona por um broker de
+mensagens e roda em Kubernetes com escala automática.
 
-A arquitetura proposta está em [`proposta/`](proposta/). O serviço de inferência e o gerador de carga partem do
-starter kit da disciplina.
+O modelo é o *mock* determinístico do starter kit da disciplina (mesma entrada, mesma saída); o foco do projeto é
+servi-lo de forma distribuída, escalável e tolerante a falhas.
 
-> Em construção. Este README será completado a cada marco do projeto.
+## Arquitetura
+
+![Arquitetura](proposta/arquitetura.png)
+
+| Serviço | Responsabilidade | Dados que possui |
+|---|---|---|
+| `gateway` | Entrada única: OAuth 2.0 + JWT, rate limit, validação na borda, cabeçalhos de segurança | nenhum (contadores de rate limit no Redis) |
+| `inference` | Serve o modelo; cache das predições no Redis; escala com HPA | cache Redis |
+| `orders` | Recebe lotes, guarda o histórico, publica os itens (outbox) e grava os resultados | `orders-db` (PostgreSQL), exclusivo |
+| `worker` | Consome os itens da fila, chama a inferência, devolve o resultado pela fila | nenhum (stateless) |
+
+Infraestrutura: RabbitMQ 4.1 (quorum queues e DLQs), PostgreSQL 17, Redis 7.4, Traefik (Gateway API) e
+metrics-server no Kubernetes. Serviços em Python 3.12 + FastAPI. A proposta original está em [`proposta/`](proposta/).
+
+| Marco | Situação |
+|---|---|
+| Checkpoint 1: proposta de arquitetura | entregue (tag `checkpoint-1`) |
+| Checkpoint 2: todos os serviços no Docker Compose | entregue (tag `checkpoint-2`); os mesmos serviços também rodam no Kubernetes |
+| Entrega final | em andamento: resiliência, coordenação, observabilidade, relatório |
 
 ## Pré-requisitos
 
 - Docker com Compose v2 (`docker compose version`)
 - GNU Make
-- Python 3.12 (apenas para o gerador de carga)
+- Python 3.12 (para o gerador de carga e os testes)
+- Para o Kubernetes: [kind](https://kind.sigs.k8s.io/) v0.33.0, `kubectl` e `helm` 3
 
 ## Como executar (Docker Compose)
 
@@ -63,8 +83,6 @@ Sem token, ou com token inválido, a resposta é `401`. O contrato da API está 
 | orders-db (PostgreSQL) | `orders-db:5432` | apenas na rede interna; banco exclusivo do serviço orders |
 
 ## Cluster Kubernetes local (kind)
-
-Requer também [kind](https://kind.sigs.k8s.io/) v0.33.0, `kubectl` e `helm` 3.
 
 ```sh
 make cluster          # cria o cluster e instala Gateway API (CRDs), Traefik e metrics-server
@@ -197,14 +215,13 @@ O broker não é: os lotes esperam no outbox. `/readyz` informa `"database"` e `
 Métricas: `orders_batches_created_total`, `orders_items_published_total`, `orders_results_total{outcome=…}`,
 `worker_messages_total{outcome=…}`, `worker_inference_attempts_total{result=…}`, `worker_inference_call_seconds`.
 
-## Testes
+## Testes e auditoria
 
 Cada serviço tem testes unitários que não precisam de Redis, Postgres nem RabbitMQ rodando:
 
 ```sh
-cd services/inference   # ou services/orders, services/worker, services/gateway
-python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest
+make test    # testes de todos os serviços (cria uma .venv em cada services/<serviço>)
+make audit   # procura vulnerabilidades conhecidas (CVEs) nas dependências, com pip-audit
 ```
 
 ## Estrutura

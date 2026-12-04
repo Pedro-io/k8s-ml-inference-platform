@@ -3,6 +3,7 @@
 
 # Python
 .venv/
+.venv-audit/
 __pycache__/
 *.pyc
 .pytest_cache/

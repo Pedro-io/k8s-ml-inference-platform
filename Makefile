@@ -15,8 +15,9 @@ HELM                := helm --kube-context kind-$(CLUSTER)
 # Imagens da aplicação (tag fixa; trocar a cada versão e recarregar no cluster).
 IMAGES    := gateway:0.1.0 inference:0.2.0 orders:0.1.1 worker:0.1.0
 NAMESPACE := ml-platform
+SERVICES  := gateway inference orders worker
 
-.PHONY: help env up down clean ps logs cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status
+.PHONY: help env up down clean ps logs test audit cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-15s %s\n", $$1, $$2}'
@@ -38,6 +39,18 @@ ps: ## Mostra o estado dos contêineres
 
 logs: ## Acompanha os logs (ex.: make logs s=inference)
 	$(COMPOSE) logs -f $(s)
+
+test: ## Roda os testes unitários de todos os serviços (cria uma .venv por serviço)
+	@for s in $(SERVICES); do \
+		echo "== $$s"; \
+		test -d services/$$s/.venv || python3 -m venv services/$$s/.venv; \
+		services/$$s/.venv/bin/pip install -q -r services/$$s/requirements-dev.txt && \
+		(cd services/$$s && .venv/bin/python -m pytest -q -p no:cacheprovider) || exit 1; \
+	done
+
+audit: ## Procura vulnerabilidades conhecidas (CVEs) nas dependências de todos os serviços
+	@test -d .venv-audit || (python3 -m venv .venv-audit && .venv-audit/bin/pip install -q pip-audit)
+	@for s in $(SERVICES); do echo "== $$s"; .venv-audit/bin/pip-audit -r services/$$s/requirements.txt --progress-spinner off || exit 1; done
 
 cluster: ## Cria o cluster kind com Traefik (Gateway API) e metrics-server
 	@kind get clusters 2>/dev/null | grep -qx $(CLUSTER) || kind create cluster --config k8s/cluster/kind-config.yaml
