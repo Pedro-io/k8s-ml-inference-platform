@@ -1,0 +1,55 @@
+Makefile
+  s_3b7b9cf3cc7a7b::t_4e228de767a5e5 16,84
+README.md
+  s_3b7b9cf3cc7a7b::t_752ba2e5201ab0 49,115-120,123,150-165,169-170,177
+docker-compose.yml
+  s_3b7b9cf3cc7a7b::t_cb3390c5d7dd3a 31,54-76
+k8s/app/kustomization.yaml
+  s_3b7b9cf3cc7a7b::t_759332c13565a8 27-28
+k8s/app/orders/deployment.yaml
+  s_3b7b9cf3cc7a7b::t_8342bdb44e0051 34
+services/orders/broker.py
+  s_3b7b9cf3cc7a7b::t_0e5ddc4af212c7 20,24,65,67-71,75,78,80-86,99-111,121
+services/worker/.dockerignore
+  s_3b7b9cf3cc7a7b::t_f8971cefccb654 1-6
+services/worker/Dockerfile
+  s_3b7b9cf3cc7a7b::t_b6985b4f7e7f5c 1-18
+services/worker/broker.py
+  s_3b7b9cf3cc7a7b::t_172454e8be08fa 1-125
+services/worker/pytest.ini
+  s_3b7b9cf3cc7a7b::t_a0cbeba400b58d 1-3
+services/worker/requirements-dev.txt
+  s_3b7b9cf3cc7a7b::t_0007e131d25ad9 1-2
+services/worker/requirements.txt
+  s_3b7b9cf3cc7a7b::t_838caf1bbdc4eb 1-5
+k8s/app/worker/configmap.yaml
+  s_3b7b9cf3cc7a7b::t_641574c2ca31f5 1-18
+k8s/app/worker/deployment.yaml
+  s_3b7b9cf3cc7a7b::t_9bddeaeaf21018 1-69
+services/orders/tasks.py
+  s_3b7b9cf3cc7a7b::t_530c2492e95a5f 172-181,184-187
+services/worker/main.py
+  s_3b7b9cf3cc7a7b::t_0acad416c41f7d 1-107
+services/worker/processing.py
+  s_3b7b9cf3cc7a7b::t_b4577a08f719d3 1-168
+services/worker/settings.py
+  s_3b7b9cf3cc7a7b::t_84929ac0ec9d4e 1-23
+services/worker/tests/test_processing.py
+  s_3b7b9cf3cc7a7b::t_46a60f016053d4 1-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3f74e93269006c3319f579ba523ad405d831a3c1",
+  "prompts": {},
+  "sessions": {
+    "s_3b7b9cf3cc7a7b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f66e29c8-eb41-465c-9835-423481794f9c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
