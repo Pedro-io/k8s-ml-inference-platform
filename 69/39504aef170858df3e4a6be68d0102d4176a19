@@ -1,0 +1,55 @@
+.env.example
+  s_7e70a0b7dec37a::t_9e3b7d717eeeb2 25-28
+Makefile
+  s_7e70a0b7dec37a::t_229d0c6025bd5d 10,17,21,110-127
+README.md
+  s_7e70a0b7dec37a::t_3cbdf4c84a6baa 27-29,55-58,117,181-182,197-199,243,261,376-487,497,504,506
+docker-compose.yml
+  s_7e70a0b7dec37a::t_b22eb533f966c0 11,34,54,87
+k8s/app/broker/statefulset.yaml
+  s_7e70a0b7dec37a::t_c2423d0d410b49 37-39
+k8s/app/gateway/deployment.yaml
+  s_7e70a0b7dec37a::t_86d3fa25b82aab 31
+k8s/app/inference/deployment.yaml
+  s_7e70a0b7dec37a::t_7373cb7f4b1bce 34
+k8s/app/orders/deployment.yaml
+  s_7e70a0b7dec37a::t_0286a6d62533ac 35
+k8s/app/worker/deployment.yaml
+  s_7e70a0b7dec37a::t_71f51e578baf63 36
+k8s/cluster/monitoring-values.yaml
+  s_7e70a0b7dec37a::t_4281ccb9928cf2 1-52
+k8s/monitoring/podmonitors.yaml
+  s_7e70a0b7dec37a::t_1185ffe85621ab 1-55
+services/gateway/main.py
+  s_7e70a0b7dec37a::t_e8a614aaad1f2e 17,27,38-43,97,122,138-140
+services/gateway/tests/test_gateway.py
+  s_7e70a0b7dec37a::t_711b13b2aaa00a 257-262
+services/inference/app.py
+  s_7e70a0b7dec37a::t_e0978115030b96 52-55
+services/orders/leader.py
+  s_7e70a0b7dec37a::t_b7f12689f119f4 50-53,136
+services/orders/main.py
+  s_7e70a0b7dec37a::t_4217f415d1e033 91
+services/orders/tasks.py
+  s_7e70a0b7dec37a::t_d803cf989ddce4 49-54
+services/worker/main.py
+  s_7e70a0b7dec37a::t_d83ca1e1f591a2 88
+services/worker/processing.py
+  s_7e70a0b7dec37a::t_5c0af3a9b9bcf0 46-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6939504aef170858df3e4a6be68d0102d4176a19",
+  "prompts": {},
+  "sessions": {
+    "s_7e70a0b7dec37a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8ba90c5d-cee9-48b8-97fe-61ecdc275fe1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
