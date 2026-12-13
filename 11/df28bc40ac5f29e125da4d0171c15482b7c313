@@ -1,0 +1,27 @@
+Makefile
+  s_7e70a0b7dec37a::t_e33c0998251995 23,150-152
+README.md
+  s_7e70a0b7dec37a::t_a485158769f2a2 53-55,116,207,336-365,513,537
+k8s/app/gateway/deployment.yaml
+  s_7e70a0b7dec37a::t_d44e378309e371 56-61
+k8s/app/inference/deployment.yaml
+  s_7e70a0b7dec37a::t_061d95f159c818 55-60
+tools/demo.sh
+  s_7e70a0b7dec37a::t_26c08bc8563926 1-435
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "11df28bc40ac5f29e125da4d0171c15482b7c313",
+  "prompts": {},
+  "sessions": {
+    "s_7e70a0b7dec37a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8ba90c5d-cee9-48b8-97fe-61ecdc275fe1",
+        "model": "unknown"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
