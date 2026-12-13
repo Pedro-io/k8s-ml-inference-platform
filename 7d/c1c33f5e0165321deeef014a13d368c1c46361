@@ -1,0 +1,57 @@
+Makefile
+  s_7e70a0b7dec37a::t_1f023d023251de 16
+README.md
+  s_7e70a0b7dec37a::t_6cdebb10028c40 54-56,64,110,152-156,175-177,179,194,196-197,260,272,307,342-367,369-371,375-376
+docker-compose.yml
+  s_7e70a0b7dec37a::t_7fa609b939c874 11,54-57,66-67,75-76,106-108,111
+k8s/app/cache/deployment.yaml
+  s_7e70a0b7dec37a::t_727b198aa92b25 1-3,35
+k8s/app/gateway/deployment.yaml
+  s_7e70a0b7dec37a::t_816fdb1b0e4ae6 31
+k8s/app/gateway/httproute.yaml
+  s_7e70a0b7dec37a::t_c8f9bb180458e5 18
+k8s/app/orders/configmap.yaml
+  s_7e70a0b7dec37a::t_1b76153a470f5e 12-16
+k8s/app/orders/deployment.yaml
+  s_7e70a0b7dec37a::t_053ab644d23a58 2-3,35
+services/gateway/main.py
+  s_7e70a0b7dec37a::t_7017395c7d9895 5,90,320-341
+services/gateway/tests/test_gateway.py
+  s_7e70a0b7dec37a::t_3dc476351ac18e 249-256
+services/orders/Dockerfile
+  s_7e70a0b7dec37a::t_2ba84256688ef8 11
+services/orders/db.py
+  s_7e70a0b7dec37a::t_c1d93237b99dc0 182-270
+services/orders/leader.py
+  s_7e70a0b7dec37a::t_1c498a6326b00e 1-191
+services/orders/main.py
+  s_7e70a0b7dec37a::t_b92433d8ab00bb 6-7,15,17,28,50-70,80-86,91,167-193
+services/orders/requirements-dev.txt
+  s_7e70a0b7dec37a::t_a61779b1f367af 4
+services/orders/requirements.txt
+  s_7e70a0b7dec37a::t_000455676dd4a4 7
+services/orders/schema.sql
+  s_7e70a0b7dec37a::t_baef9004738f81 40-67
+services/orders/settings.py
+  s_7e70a0b7dec37a::t_c0168f7f41e59a 31-43
+services/orders/tasks.py
+  s_7e70a0b7dec37a::t_eb3dee62679a0e 8-9,30,44-49,206-222
+services/orders/tests/test_leader.py
+  s_7e70a0b7dec37a::t_0e17a317b30991 1-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7dc1c33f5e0165321deeef014a13d368c1c46361",
+  "prompts": {},
+  "sessions": {
+    "s_7e70a0b7dec37a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8ba90c5d-cee9-48b8-97fe-61ecdc275fe1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
