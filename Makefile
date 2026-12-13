@@ -20,7 +20,7 @@ IMAGES    := gateway:0.4.0 inference:0.2.1 orders:0.2.1 worker:0.1.1
 NAMESPACE := ml-platform
 SERVICES  := gateway inference orders worker
 
-.PHONY: help env up down clean ps logs test audit cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status monitoring grafana prometheus tls
+.PHONY: help env up down clean ps logs test audit cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status monitoring grafana prometheus tls demo
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-15s %s\n", $$1, $$2}'
@@ -147,3 +147,6 @@ grafana: ## Abre o Grafana em http://127.0.0.1:3000 (usuário e senha do .env)
 
 prometheus: ## Abre o Prometheus em http://127.0.0.1:9090
 	$(KUBECTL) -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
+
+demo: ## Roda os 12 passos da demonstração no cluster (AUTO=1 sem pausas; STEPS="4 6" só alguns)
+	@AUTO="$(AUTO)" STEPS="$(STEPS)" LOAD_SECONDS="$(LOAD_SECONDS)" bash tools/demo.sh

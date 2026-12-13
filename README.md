@@ -50,9 +50,9 @@ um tempo fixo de CPU para simular um modelo real.
 
 ![Arquitetura](proposta/arquitetura.png)
 
-O diagrama é o da proposta de arquitetura. Tudo nele foi implementado, com uma diferença de escopo: a faixa de
-observabilidade ficou com as métricas (Prometheus e Grafana); o rastreamento distribuído (OTel Collector e Jaeger)
-e os logs JSON com `trace_id` não foram implementados.
+O diagrama reflete o sistema entregue. Em relação à proposta de arquitetura, a faixa de observabilidade ficou com
+as métricas (kube-prometheus-stack: Prometheus e Grafana); o rastreamento distribuído (OTel Collector e Jaeger) e os
+logs JSON com `trace_id`, previstos na proposta, não foram implementados.
 
 Quatro serviços, cada um com uma responsabilidade e os seus próprios dados:
 
@@ -113,7 +113,7 @@ cliente → gateway → orders → [banco] → RabbitMQ → worker → inference
 | U02 Coordenação | réplicas do `orders` dividem o outbox com `FOR UPDATE SKIP LOCKED`; eleição de líder por lock com *lease* no Redis, com renovação e *fencing token* conferido no banco, para a agregação periódica |
 | U03 Dados e falhas | banco exclusivo do `orders`; cache com chave versionada e TTL de 1 h; probes de liveness e readiness; a inferência continua respondendo sem o Redis |
 | U04 Nuvem | modelo de serviço, modelo de implantação e custo analisados no relatório |
-| U05 Contêineres e Kubernetes | Dockerfile por serviço, sem root e com versões fixas; Compose com tudo; Deployment, Service, Gateway API, ConfigMap, Secret, probes, requests e limits; StatefulSet para banco e broker; HPA; TLS na entrada |
+| U05 Contêineres e Kubernetes | Dockerfile por serviço, sem root e com versões fixas; Compose com tudo; Deployment, Service, Gateway API, ConfigMap, Secret, probes, requests e limits; encerramento gracioso (`preStop`); StatefulSet para banco e broker; HPA; TLS na entrada |
 | U06 Microsserviços | 4 serviços; gateway como entrada única; timeout, circuit breaker e retry com backoff exponencial e *jitter* no gateway e no worker; processamento orientado a eventos |
 | U07 Observabilidade e segurança | métricas de todos os serviços e do RabbitMQ no Prometheus, Grafana e consultas de exemplo; JWT no gateway; segredos em `.env` e Secrets, nunca no Git |
 
@@ -204,7 +204,7 @@ cache, escala, circuit breaker, liderança e filas.
 | Redis parado | a inferência segue respondendo, só sem cache |
 | Inferência parada durante um lote | workers repetem com espera crescente; o lote completa quando ela volta |
 | Inferência parada, predições pelo gateway | `502` nas primeiras (cerca de 0,4 s, com retry); com o circuito aberto, `503` em cerca de 10 ms; volta sozinho 10 s depois |
-| Um pod da inferência apagado sob carga | 969 requisições, 0 erros |
+| Pods da inferência e do gateway apagados sob carga (`preStop` de 5 s) | 13.370 requisições, 0 erros, 223 req/s |
 | Duas réplicas do `orders` disputando a agregação | só a líder executa; 10 execuções em 3 mandatos, 0 sobreposições |
 | Líder desligada normalmente / morta com `kill -9` | a outra assume na hora / em cerca de 14 s |
 | Redis parado e depois reiniciado vazio | ninguém executa a agregação enquanto ele está fora; ao voltar, o *fencing token* continua crescendo |
@@ -332,6 +332,36 @@ kubectl --context kind-sdcn -n ml-platform get hpa -w
 
 O gerador imprime ao final o total de requisições, os erros, a vazão e as latências p50, p95 e p99. A opção
 `--unique` controla quantos textos diferentes são enviados: menos textos, mais acertos de cache.
+
+### Demonstração guiada
+
+```sh
+make demo                     # pausa entre os passos: Enter para seguir
+make demo AUTO=1              # roda tudo sem pausas
+make demo STEPS="4 6"         # só os passos escolhidos
+make demo LOAD_SECONDS=180    # duração da carga do passo 8 (padrão: 120 s)
+```
+
+O `tools/demo.sh` executa os 12 passos do roteiro contra o cluster (requer `make cluster`, `make k8s-up` e
+`make monitoring`) e mostra cada comando antes de executá-lo:
+
+| Passo | O que o script faz |
+|---|---|
+| 1 | abre o diagrama da arquitetura |
+| 2 | `kubectl get pods,svc,hpa` e a rota pública |
+| 3 | HTTP redirecionado (`301`), `401` sem token e com token inválido, `200` com token, headers de segurança |
+| 4 | a mesma predição duas vezes: `cached: false` e depois `cached: true`; chaves no Redis |
+| 5 | cria um lote, acompanha até `completed` e mostra as linhas no banco do `orders` |
+| 6 | publica o mesmo resultado 3 vezes no broker: o banco continua com 1 registro por item; uma mensagem inválida vai para a DLQ |
+| 7 | só uma réplica do `orders` executa a agregação (logs, métrica e banco); apaga a líder e a outra assume com *fencing token* maior |
+| 8 e 9 | carga com o `loadgen.py` enquanto mostra o HPA a cada 15 s; na metade, apaga um pod da inferência; ao final, total de erros |
+| 10 | inferência com 0 réplicas: `502` e depois `503` rápido (circuito aberto); religa e o circuito fecha sozinho |
+| 11 | consultas ao Prometheus pelo proxy da API do Kubernetes: réplicas por serviço, req/s, p95, cache, HPA, líder |
+| 12 | `.env` e `.certs/` fora do Git, nenhuma senha do `.env` nos arquivos versionados, Secrets no cluster |
+
+Ao final, o script abre o Grafana (`http://127.0.0.1:3000`) e o Prometheus (`http://127.0.0.1:9090`) e os mantém
+abertos até o Enter (ou Ctrl+C com `AUTO=1`). Nenhum segredo é impresso: o token aparece truncado e as senhas
+ficam no `.env` e dentro dos pods.
 
 ### Desmontar
 
@@ -480,6 +510,7 @@ total exato desde o início de cada pod, use o contador direto, como `sum by (ou
 | `make k8s-secrets` | cria ou atualiza os Secrets a partir do `.env` (já incluído no `make k8s-up`) |
 | `make k8s-up` / `make k8s-down` / `make k8s-status` | aplica, remove ou mostra a aplicação no cluster |
 | `make monitoring` / `make prometheus` / `make grafana` | instala o monitoramento e abre o Prometheus ou o Grafana |
+| `make demo` | roda os 12 passos da demonstração (`AUTO=1`, `STEPS="..."`, `LOAD_SECONDS=...`) |
 | `make cluster-delete` | apaga o cluster |
 
 Versões fixadas no cluster:
@@ -503,6 +534,7 @@ k8s/cluster/          cluster kind, Traefik (HTTPS e redirecionamento), metrics-
 k8s/app/              manifestos da aplicação (Kustomize), um diretório por serviço
 k8s/monitoring/       o que o Prometheus coleta da aplicação
 tools/loadgen.py      gerador de carga (starter kit, com opções de token e de CA)
+tools/demo.sh         demonstração guiada (make demo)
 proposta/             proposta de arquitetura
 docker-compose.yml    ambiente de desenvolvimento
 Makefile              todos os comandos
