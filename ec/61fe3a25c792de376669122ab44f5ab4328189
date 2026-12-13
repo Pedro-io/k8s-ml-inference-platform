@@ -1,0 +1,29 @@
+.gitignore
+  s_7e70a0b7dec37a::t_3e4fac455c4d7e 3-4
+Makefile
+  s_7e70a0b7dec37a::t_eccd48793cb595 11-12,23,61,66,115-132
+k8s/app/gateway/httproute.yaml
+  s_7e70a0b7dec37a::t_e164d09e32a5c8 3,14
+k8s/cluster/https-redirect.yaml
+  s_7e70a0b7dec37a::t_55f2a2f7596f72 1-17
+k8s/cluster/traefik-values.yaml
+  s_7e70a0b7dec37a::t_5bdd068288e057 16,22-32,45-51
+tools/loadgen.py
+  s_7e70a0b7dec37a::t_43f9861f2aa82d 8-10,16,23,30,54-56,62-63,69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ec61fe3a25c792de376669122ab44f5ab4328189",
+  "prompts": {},
+  "sessions": {
+    "s_7e70a0b7dec37a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8ba90c5d-cee9-48b8-97fe-61ecdc275fe1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
