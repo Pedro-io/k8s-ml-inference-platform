@@ -1,5 +1,6 @@
 # A única rota pública do cluster: tudo entra pelo gateway, que autentica e encaminha.
 # Caminhos explícitos (nada de "/" genérico): só o contrato público é exposto.
+# Presa ao listener HTTPS (sectionName: websecure): a API só é servida com TLS.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -10,6 +11,7 @@ spec:
   parentRefs:
     - name: traefik-gateway
       namespace: traefik
+      sectionName: websecure
   rules:
     - matches:
         - path: { type: Exact, value: /token }

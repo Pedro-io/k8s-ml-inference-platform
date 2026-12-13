@@ -8,6 +8,8 @@ GATEWAY_API_VERSION := v1.6.3
 TRAEFIK_CHART       := 42.4.1
 METRICS_CHART       := 3.14.0
 MONITORING_CHART    := 96.2.1
+# CA local e certificado do TLS na entrada (gerados por make tls, nunca versionados).
+CERTS               := .certs
 # Todos os comandos abaixo miram SEMPRE o cluster kind, qualquer que seja o contexto ativo do kubectl.
 # Evita aplicar ou apagar algo por engano em outro cluster do kubeconfig.
 KUBECTL             := kubectl --context kind-$(CLUSTER)
@@ -18,7 +20,7 @@ IMAGES    := gateway:0.4.0 inference:0.2.1 orders:0.2.1 worker:0.1.1
 NAMESPACE := ml-platform
 SERVICES  := gateway inference orders worker
 
-.PHONY: help env up down clean ps logs test audit cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status monitoring grafana prometheus
+.PHONY: help env up down clean ps logs test audit cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status monitoring grafana prometheus tls
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-15s %s\n", $$1, $$2}'
@@ -56,10 +58,12 @@ audit: ## Procura vulnerabilidades conhecidas (CVEs) nas dependências de todos 
 cluster: ## Cria o cluster kind com Traefik (Gateway API) e metrics-server
 	@kind get clusters 2>/dev/null | grep -qx $(CLUSTER) || kind create cluster --config k8s/cluster/kind-config.yaml
 	$(KUBECTL) apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/$(GATEWAY_API_VERSION)/standard-install.yaml
+	$(MAKE) tls
 	helm repo add traefik https://traefik.github.io/charts --force-update
 	helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ --force-update
 	$(HELM) upgrade --install traefik traefik/traefik --version $(TRAEFIK_CHART) \
 		--namespace traefik --create-namespace -f k8s/cluster/traefik-values.yaml --wait
+	$(KUBECTL) apply -f k8s/cluster/https-redirect.yaml
 	$(HELM) upgrade --install metrics-server metrics-server/metrics-server --version $(METRICS_CHART) \
 		--namespace kube-system -f k8s/cluster/metrics-server-values.yaml --wait
 
@@ -107,6 +111,24 @@ k8s-down: ## Remove a aplicação do cluster (mantém o cluster)
 
 k8s-status: ## Mostra pods, services, rotas, HPA e volumes da aplicação
 	$(KUBECTL) -n $(NAMESPACE) get pods,svc,httproute,hpa,pvc
+
+tls: ## Gera a CA local e o certificado de 127.0.0.1/localhost em .certs/ (fora do Git) e cria o Secret do Traefik
+	@mkdir -p $(CERTS) && chmod 700 $(CERTS)
+	@test -f $(CERTS)/ca.crt || openssl req -x509 -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 \
+		-days 825 -subj "/CN=SDCN local CA" \
+		-addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+		-keyout $(CERTS)/ca.key -out $(CERTS)/ca.crt 2>/dev/null
+	@test -f $(CERTS)/tls.crt || { \
+		printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' > $(CERTS)/tls.ext && \
+		openssl req -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 -subj "/CN=localhost" \
+			-keyout $(CERTS)/tls.key -out $(CERTS)/tls.csr 2>/dev/null && \
+		openssl x509 -req -sha256 -days 397 -in $(CERTS)/tls.csr -CA $(CERTS)/ca.crt -CAkey $(CERTS)/ca.key \
+			-CAcreateserial -extfile $(CERTS)/tls.ext -out $(CERTS)/tls.crt 2>/dev/null; }
+	@chmod 600 $(CERTS)/ca.key $(CERTS)/tls.key
+	@openssl verify -CAfile $(CERTS)/ca.crt $(CERTS)/tls.crt
+	$(KUBECTL) create namespace traefik --dry-run=client -o yaml | $(KUBECTL) apply -f -
+	$(KUBECTL) -n traefik create secret tls local-tls --cert=$(CERTS)/tls.crt --key=$(CERTS)/tls.key \
+		--dry-run=client -o yaml | $(KUBECTL) apply -f -
 
 monitoring: env ## Instala Prometheus + Grafana (kube-prometheus-stack) e a coleta da aplicação (requer make cluster)
 	@set -a && . ./.env && set +a && \

@@ -5,25 +5,29 @@ Use it to put the inference service under load and watch the HPA scale out:
 
 Through the gateway, pass an access token (see the README to get one):
     python tools/loadgen.py --url http://127.0.0.1/predict --token "$TOKEN"
+
+In Kubernetes the API is served over HTTPS; trust the local CA with --cacert:
+    python tools/loadgen.py --url https://127.0.0.1/predict --token "$TOKEN" --cacert .certs/ca.crt
 """
 
 import argparse
 import json
 import random
+import ssl
 import statistics
 import threading
 import time
 import urllib.request
 
 
-def worker(url, deadline, unique, latencies, errors, lock, headers):
+def worker(url, deadline, unique, latencies, errors, lock, headers, context):
     while time.monotonic() < deadline:
         text = f"sample {random.randrange(unique)}"
         body = json.dumps({"text": text}).encode()
         request = urllib.request.Request(url, data=body, headers=headers)
         start = time.perf_counter()
         try:
-            with urllib.request.urlopen(request, timeout=10) as response:
+            with urllib.request.urlopen(request, timeout=10, context=context) as response:
                 response.read()
             elapsed = time.perf_counter() - start
             with lock:
@@ -47,17 +51,22 @@ def main():
     parser.add_argument(
         "--token", default="", help="access token sent as 'Authorization: Bearer'"
     )
+    parser.add_argument(
+        "--cacert", default=None, help="CA certificate to verify an https URL (e.g. .certs/ca.crt)"
+    )
     args = parser.parse_args()
     headers = {"Content-Type": "application/json"}
     if args.token:
         headers["Authorization"] = f"Bearer {args.token}"
+
+    context = ssl.create_default_context(cafile=args.cacert) if args.url.startswith("https") else None
 
     latencies, errors, lock = [], [], threading.Lock()
     deadline = time.monotonic() + args.duration
     threads = [
         threading.Thread(
             target=worker,
-            args=(args.url, deadline, args.unique, latencies, errors, lock, headers),
+            args=(args.url, deadline, args.unique, latencies, errors, lock, headers, context),
         )
         for _ in range(args.concurrency)
     ]
