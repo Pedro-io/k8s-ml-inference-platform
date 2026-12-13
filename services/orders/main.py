@@ -88,7 +88,7 @@ async def lifespan(app: FastAPI):
         await pool.close()
 
 
-app = FastAPI(title="orders", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="orders", version="0.2.1", lifespan=lifespan)
 app.mount("/metrics", make_asgi_app())
 
 

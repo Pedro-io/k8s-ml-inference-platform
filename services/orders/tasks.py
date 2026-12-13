@@ -46,6 +46,12 @@ AGGREGATION_RUNS = Counter(
     "Runs of the aggregation singleton in this replica, by result (ok, stale).",
     ["result"],
 )
+# Create every labelled series at 0 when the process starts: a counter that only
+# appears on its first increment hides that first jump from rate() and increase().
+for _outcome in ("stored", "duplicate", "invalid", "unknown_item"):
+    RESULTS_RECEIVED.labels(outcome=_outcome)
+for _result in ("ok", "stale"):
+    AGGREGATION_RUNS.labels(result=_result)
 
 LABELS = ("negative", "neutral", "positive")
 

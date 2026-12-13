@@ -24,8 +24,9 @@ carga e **continua funcionando** quando um componente cai. Roda em Docker Compos
 9. [Gateway](#9-gateway)
 10. [Cache de predições](#10-cache-de-predições)
 11. [Lotes assíncronos](#11-lotes-assíncronos)
-12. [Testes e auditoria](#12-testes-e-auditoria)
-13. [Estrutura do repositório](#13-estrutura-do-repositório)
+12. [Observabilidade](#12-observabilidade)
+13. [Testes e auditoria](#13-testes-e-auditoria)
+14. [Estrutura do repositório](#14-estrutura-do-repositório)
 
 ---
 
@@ -51,9 +52,10 @@ O modelo é o *mock* determinístico do starter kit (o mesmo texto sempre gera a
 
 ![Arquitetura](proposta/arquitetura.png)
 
-O diagrama é o da proposta (Checkpoint 1). Tudo nele já está implementado, exceto dois itens dos próximos passos
-([seção 7](#7-situação-e-próximos-passos)): o TLS no Traefik e a faixa de observabilidade (Prometheus, Grafana e
-Jaeger; hoje cada serviço já expõe as suas métricas em `/metrics`).
+O diagrama é o da proposta (Checkpoint 1). Tudo nele já está implementado, com duas diferenças: o TLS no Traefik
+ainda está nos próximos passos ([seção 7](#7-situação-e-próximos-passos)), e a faixa de observabilidade ficou só
+com as métricas (Prometheus e Grafana); o rastreamento distribuído (OTel Collector e Jaeger) e os logs JSON com
+`trace_id` ficaram fora do escopo.
 
 Quatro serviços, cada um com uma responsabilidade e os seus próprios dados:
 
@@ -112,7 +114,7 @@ cliente → gateway → orders → [banco] → RabbitMQ → worker → inference
 | U04 Nuvem | modelo de serviço, implantação e custo | análise no relatório final | ⏳ relatório |
 | U05 Contêineres e K8s | Dockerfile por serviço; Compose; manifestos; HPA | Dockerfiles sem root e com versão fixa; Compose com tudo; Deployment, Service, Gateway API, ConfigMap, Secret, probes, limits; StatefulSet para banco e broker; HPA demonstrado | ✅ (falta TLS) |
 | U06 Microsserviços | 3+ serviços; gateway; resiliência; eventos | 4 serviços; gateway como entrada única; timeout, circuit breaker por serviço e retry com backoff exponencial e *jitter* (só em chamadas idempotentes) no gateway e no worker; processamento por eventos | ✅ |
-| U07 Observabilidade e segurança | métricas, logs, traces; JWT; segredos fora do código | JWT no gateway; segredos em `.env` e Secrets, nunca no Git; `/metrics` em todos os serviços | ⏳ Prometheus, Grafana, traces |
+| U07 Observabilidade e segurança | métricas, logs, traces; JWT; segredos fora do código | JWT no gateway; segredos em `.env` e Secrets, nunca no Git; métricas de todos os serviços e do RabbitMQ no Prometheus (kube-prometheus-stack), Grafana com os painéis do Kubernetes e consultas de exemplo ([seção 12](#12-observabilidade)) | ✅ métricas (sem traces e sem logs estruturados) |
 
 ## 5. Demonstração
 
@@ -176,7 +178,8 @@ Contrato da API: `http://127.0.0.1:8080/docs`.
 | Líder desligada normalmente / morta com `kill -9` | a outra assume na hora / em ≈ 14 s (expiração da *lease*) |
 | Redis parado e depois reiniciado vazio | ninguém executa enquanto ele está fora; ao voltar, o novo *fencing token* continua maior |
 | Reconstrução do zero (`git clone` + `make up`, sem cache) | 8 contêineres saudáveis em 27 s |
-| Testes automatizados e auditoria de dependências | 70 testes passando; nenhuma vulnerabilidade conhecida |
+| Prometheus coletando sob carga (16 clientes, 90 s, 166 req/s, 0 erros) | 9 alvos da aplicação `up`; HPA do gateway em 6 e da inferência em 8 réplicas; acerto de cache 87 %; p95 de 249 ms no gateway e 61 ms no modelo; `sum(orders_leader_active)` = 1 |
+| Testes automatizados e auditoria de dependências | 71 testes passando; nenhuma vulnerabilidade conhecida |
 
 Observação: sob carga, o **gateway virou o gargalo** (6 réplicas no limite de CPU, enquanto a inferência sobrava,
 porque muitas respostas vinham do cache). Validar o token e o limite de requisições custa mais do que responder do
@@ -191,11 +194,9 @@ cache: é o custo de centralizar a entrada.
 | Entrega final | em andamento |
 
 Até a entrega final:
-1. **Observabilidade:** Prometheus, dashboard no Grafana, traces distribuídos (OpenTelemetry + Jaeger) e logs
-   estruturados com o identificador do trace.
-2. **Kubernetes:** TLS na entrada.
-3. **Bônus:** CI/CD no GitHub Actions e teste de caos automatizado.
-4. **Relatório e seminário:** análise de nuvem e custo, roteiro da demonstração e declaração do uso de IA.
+1. **Kubernetes:** TLS na entrada.
+2. **Bônus:** CI/CD no GitHub Actions e teste de caos automatizado.
+3. **Relatório e seminário:** análise de nuvem e custo, roteiro da demonstração e declaração do uso de IA.
 
 ---
 
@@ -239,6 +240,7 @@ make cluster          # cria o cluster e instala Gateway API (CRDs), Traefik e m
 make k8s-up           # cria os Secrets a partir do .env, builda as imagens, carrega no kind e aplica k8s/app
 make k8s-status       # pods, services, rotas, HPA e volumes
 make context          # aponta o kubectl e o k9s para o cluster (namespace ml-platform)
+make monitoring       # Prometheus + Grafana (ver a seção 12)
 make k8s-down         # remove a aplicação (mantém o cluster)
 make cluster-delete   # apaga o cluster
 ```
@@ -256,6 +258,7 @@ kubectl --context kind-sdcn -n ml-platform get hpa -w
 | Gateway API (CRDs) | v1.6.3 | API padrão de entrada (`Gateway`, `HTTPRoute`) |
 | Traefik (chart 42.4.1) | v3.7.19 | controlador de entrada em `127.0.0.1:80` |
 | metrics-server (chart 3.14.0) | v0.9.0 | métricas de CPU e memória para o HPA |
+| kube-prometheus-stack (chart 96.2.1) | Prometheus Operator v0.95.2 | Prometheus, Grafana, kube-state-metrics, node-exporter |
 
 - A única rota pública leva ao gateway, e só nos caminhos do contrato (`/token`, `/predict`, `/batches`, `/stats`, `/docs`,
   `/openapi.json`); qualquer outro caminho responde `404`.
@@ -370,7 +373,118 @@ Métricas: `orders_batches_created_total`, `orders_items_published_total`, `orde
 `orders_aggregation_runs_total{result}`, `worker_messages_total{outcome}`, `worker_inference_attempts_total{result}`,
 `worker_inference_call_seconds`.
 
-## 12. Testes e auditoria
+## 12. Observabilidade
+
+Métricas com a stack de Prometheus para Kubernetes (chart `kube-prometheus-stack` 96.2.1), no namespace
+`monitoring`:
+
+```sh
+make monitoring   # instala Prometheus, Grafana, kube-state-metrics e node-exporter + a coleta da aplicação
+make prometheus   # http://127.0.0.1:9090 (consultas PromQL)
+make grafana      # http://127.0.0.1:3000 (usuário e senha: GRAFANA_ADMIN_USER e GRAFANA_ADMIN_PASSWORD do .env)
+```
+
+| Componente | Papel |
+|---|---|
+| Prometheus | coleta as métricas de cada pod a cada 15 s e guarda por 2 dias |
+| Grafana | painéis; já vem com os painéis do Kubernetes (pods, CPU, memória, por namespace) |
+| kube-state-metrics | estado dos objetos do Kubernetes: réplicas, HPA, reinícios de pods |
+| node-exporter | CPU, memória e disco do nó |
+| `k8s/monitoring/podmonitors.yaml` | o que coletar da aplicação: gateway (porta 9000), inference, orders e worker (`/metrics/`), RabbitMQ (porta 15692, por fila) |
+
+Cada réplica é um alvo separado (PodMonitor), por isso as métricas trazem o rótulo `pod`. Nada disso tem rota
+pública: Prometheus e Grafana só são acessados por *port-forward*. A senha do Grafana vem de um Secret criado a
+partir do `.env` (a senha padrão do chart é recusada).
+
+### Consultas de exemplo (PromQL)
+
+Para colar em `http://127.0.0.1:9090` (aba *Graph*) ou num painel novo do Grafana (*Explore*). Todas foram
+conferidas com o sistema sob carga.
+
+**Tráfego e erros (gateway)**
+
+```promql
+# requisições por segundo, por rota e código de resposta
+sum by (route, status) (rate(gateway_requests_total[2m]))
+
+# porcentagem de respostas 5xx (502, 503, 504) nos últimos 5 minutos
+100 * (sum(rate(gateway_requests_total{status=~"5.."}[5m])) or vector(0))
+    / sum(rate(gateway_requests_total[5m]))
+
+# tokens recusados e clientes barrados pelo rate limit, por segundo
+sum(rate(gateway_auth_failures_total[5m]))
+sum by (scope) (rate(gateway_rate_limited_total[5m]))
+```
+
+**Latência**
+
+```promql
+# p95 de ponta a ponta, por rota, medido no gateway
+histogram_quantile(0.95, sum by (le, route) (rate(gateway_request_duration_seconds_bucket[5m])))
+
+# p95 só do modelo (predições calculadas, sem as que vêm do cache)
+histogram_quantile(0.95, sum by (le) (rate(prediction_latency_seconds_bucket[5m])))
+```
+
+**Cache**
+
+```promql
+# taxa de acerto do cache, em %
+100 * sum(rate(cache_lookups_total{result="hit"}[5m])) / sum(rate(cache_lookups_total[5m]))
+```
+
+**Escala (HPA) e recursos**
+
+```promql
+# réplicas atuais e desejadas de cada HPA (gateway e inference)
+kube_horizontalpodautoscaler_status_current_replicas{namespace="ml-platform"}
+kube_horizontalpodautoscaler_status_desired_replicas{namespace="ml-platform"}
+
+# réplicas disponíveis por deployment
+kube_deployment_status_replicas_available{namespace="ml-platform"}
+
+# CPU usada por pod (em núcleos)
+sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="ml-platform", container!=""}[2m]))
+
+# pods que reiniciaram na última hora
+sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace="ml-platform"}[1h])) > 0
+```
+
+**Resiliência e coordenação**
+
+```promql
+# estado do circuit breaker de cada réplica do gateway: 0 fechado, 1 meio-aberto, 2 aberto
+gateway_circuit_state
+# chamadas recusadas na hora por circuito aberto, e retries
+sum by (upstream) (rate(gateway_circuit_rejections_total[5m]))
+sum by (upstream) (rate(gateway_retries_total[5m]))
+
+# quantas réplicas do orders são líderes: tem de ser sempre 1
+sum(orders_leader_active)
+# qual pod é o líder
+orders_leader_active == 1
+# execuções da agregação por pod nos últimos 10 minutos (só o líder aparece com valor > 0)
+sum by (pod, result) (increase(orders_aggregation_runs_total[10m]))
+```
+
+**Lotes e filas**
+
+```promql
+# mensagens esperando em cada fila, incluindo as DLQs
+rabbitmq_queue_messages_ready
+
+# itens tratados pelos workers e resultados gravados pelo orders, por desfecho, nos últimos 5 minutos
+sum by (outcome) (increase(worker_messages_total[5m]))
+sum by (outcome) (increase(orders_results_total[5m]))
+```
+
+Duas observações sobre as consultas:
+- `increase()` e `rate()` extrapolam as bordas da janela: um lote de 100 itens aparece como 100 a 115. Para o total
+  exato desde o início do pod, use o contador direto (`sum by (outcome) (worker_messages_total)`).
+- Os contadores com rótulo (`outcome`, `result`, `event`) são criados com valor 0 quando o serviço sobe. Sem isso, a
+  série só passaria a existir no primeiro incremento, e esse primeiro salto ficaria invisível para `increase()`.
+
+## 13. Testes e auditoria
 
 Cada serviço tem testes unitários que não precisam de Redis, Postgres nem RabbitMQ rodando (o lock é testado com
 `fakeredis`, que executa os mesmos scripts Lua):
@@ -380,15 +494,16 @@ make test    # testes de todos os serviços (cria uma .venv em cada services/<se
 make audit   # procura vulnerabilidades conhecidas (CVEs) nas dependências, com pip-audit
 ```
 
-## 13. Estrutura do repositório
+## 14. Estrutura do repositório
 
 ```
 services/gateway/     entrada única: autenticação, rate limit, encaminhamento
 services/inference/   modelo e cache (parte do starter kit da disciplina, evoluído)
 services/orders/      lotes, banco próprio, outbox, consumidor de resultados
 services/worker/      consumidor da fila de itens
-k8s/cluster/          configuração do cluster kind, do Traefik e do metrics-server
+k8s/cluster/          configuração do cluster kind, do Traefik, do metrics-server e da stack de monitoramento
 k8s/app/              manifestos da aplicação (Kustomize), um diretório por serviço
+k8s/monitoring/       o que o Prometheus coleta da aplicação (PodMonitors)
 tools/loadgen.py      gerador de carga (starter kit, com opção de token)
 proposta/             proposta de arquitetura (Checkpoint 1)
 docker-compose.yml    ambiente de desenvolvimento

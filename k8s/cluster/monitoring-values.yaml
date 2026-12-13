@@ -1,0 +1,52 @@
+# Valores do chart prometheus-community/kube-prometheus-stack 96.2.1 (Prometheus Operator v0.95.2).
+# Instala no namespace "monitoring": Prometheus, Grafana, kube-state-metrics (estado dos objetos do
+# Kubernetes: réplicas, HPA, pods) e node-exporter (CPU e memória do nó). Ajustado para um cluster
+# kind de um nó: sem Alertmanager, retenção curta, recursos pequenos.
+
+# Componentes do plano de controle que o kind não expõe para fora do nó (escutam só em 127.0.0.1):
+# coletá-los geraria alvos sempre "down". O kubelet e o API server continuam monitorados.
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+# Alertas ficam fora do escopo do projeto.
+alertmanager:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    scrapeInterval: 15s
+    # Por padrão o Prometheus só lê os PodMonitor/ServiceMonitor criados pelo próprio chart.
+    # Com estes "false", ele lê também os nossos (k8s/monitoring/), de qualquer namespace.
+    podMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        memory: 1Gi
+
+grafana:
+  # Senha do administrador vinda de um Secret criado pelo Makefile a partir do .env (nunca no Git).
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  # Sem acesso público: só por port-forward (make grafana).
+  ingress:
+    enabled: false
+  # 256Mi não basta: o Grafana é morto por falta de memória (OOMKilled) ao carregar os painéis.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi

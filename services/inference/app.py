@@ -49,6 +49,10 @@ CACHE_LOOKUPS = Counter(
     "Cache lookups, by result (hit, miss, error, skipped).",
     ["result"],
 )
+# Create every labelled series at 0 when the process starts: a counter that only
+# appears on its first increment hides that first jump from rate() and increase().
+for _result in ("hit", "miss", "error", "skipped"):
+    CACHE_LOOKUPS.labels(result=_result)
 
 
 class PredictionCache:

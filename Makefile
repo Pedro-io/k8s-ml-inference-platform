@@ -7,17 +7,18 @@ CLUSTER             := sdcn
 GATEWAY_API_VERSION := v1.6.3
 TRAEFIK_CHART       := 42.4.1
 METRICS_CHART       := 3.14.0
+MONITORING_CHART    := 96.2.1
 # Todos os comandos abaixo miram SEMPRE o cluster kind, qualquer que seja o contexto ativo do kubectl.
 # Evita aplicar ou apagar algo por engano em outro cluster do kubeconfig.
 KUBECTL             := kubectl --context kind-$(CLUSTER)
 HELM                := helm --kube-context kind-$(CLUSTER)
 
 # Imagens da aplicação (tag fixa; trocar a cada versão e recarregar no cluster).
-IMAGES    := gateway:0.3.0 inference:0.2.0 orders:0.2.0 worker:0.1.0
+IMAGES    := gateway:0.4.0 inference:0.2.1 orders:0.2.1 worker:0.1.1
 NAMESPACE := ml-platform
 SERVICES  := gateway inference orders worker
 
-.PHONY: help env up down clean ps logs test audit cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status
+.PHONY: help env up down clean ps logs test audit cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status monitoring grafana prometheus
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-15s %s\n", $$1, $$2}'
@@ -106,3 +107,21 @@ k8s-down: ## Remove a aplicação do cluster (mantém o cluster)
 
 k8s-status: ## Mostra pods, services, rotas, HPA e volumes da aplicação
 	$(KUBECTL) -n $(NAMESPACE) get pods,svc,httproute,hpa,pvc
+
+monitoring: env ## Instala Prometheus + Grafana (kube-prometheus-stack) e a coleta da aplicação (requer make cluster)
+	@set -a && . ./.env && set +a && \
+	test -n "$$GRAFANA_ADMIN_PASSWORD" || { echo "Defina GRAFANA_ADMIN_USER e GRAFANA_ADMIN_PASSWORD no .env (ver .env.example)"; exit 1; } && \
+	$(KUBECTL) create namespace monitoring --dry-run=client -o yaml | $(KUBECTL) apply -f - && \
+	$(KUBECTL) -n monitoring create secret generic grafana-admin \
+		--from-literal=admin-user="$${GRAFANA_ADMIN_USER:-admin}" --from-literal=admin-password="$$GRAFANA_ADMIN_PASSWORD" \
+		--dry-run=client -o yaml | $(KUBECTL) apply -f -
+	helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
+	$(HELM) upgrade --install monitoring prometheus-community/kube-prometheus-stack --version $(MONITORING_CHART) \
+		--namespace monitoring -f k8s/cluster/monitoring-values.yaml --wait --timeout 10m
+	$(KUBECTL) apply -f k8s/monitoring/
+
+grafana: ## Abre o Grafana em http://127.0.0.1:3000 (usuário e senha do .env)
+	$(KUBECTL) -n monitoring port-forward svc/monitoring-grafana 3000:80
+
+prometheus: ## Abre o Prometheus em http://127.0.0.1:9090
+	$(KUBECTL) -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090

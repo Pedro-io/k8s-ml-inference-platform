@@ -47,6 +47,10 @@ LEADER_EVENTS = Counter(
     "Lock events, by kind (acquired, lost, released, redis_error).",
     ["event"],
 )
+# Create every labelled series at 0 when the process starts: a counter that only
+# appears on its first increment hides that first jump from rate() and increase().
+for _event in ("acquired", "lost", "released", "redis_error"):
+    LEADER_EVENTS.labels(event=_event)
 
 # Atomic scripts: the check and the change happen in one step inside Redis, so
 # no other replica can act between them.
@@ -129,6 +133,7 @@ class LeaseLock:
             token = self._token
             self.drop()
             await self._client.eval(RELEASE, 1, self.key, token)
+            LEADER_EVENTS.labels(event="released").inc()
 
     def drop(self) -> None:
         """Forget the lease locally (lost, expired or unknown)."""

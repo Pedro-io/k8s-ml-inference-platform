@@ -254,6 +254,12 @@ def test_stats_are_forwarded_to_orders(gateway):
     assert gateway.get("/stats").status_code == 401
 
 
+def test_latency_is_measured_per_route(gateway):
+    before = main.LATENCY.labels(route="/predict")._sum.get()
+    gateway.post("/predict", json={"text": "oi"}, headers=bearer(get_token(gateway)))
+    assert main.LATENCY.labels(route="/predict")._sum.get() > before
+
+
 def test_upstream_not_found_is_relayed(gateway):
     gateway.state["answer"] = lambda r: httpx.Response(404, json={"detail": "batch not found"})
     response = gateway.get(

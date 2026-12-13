@@ -85,7 +85,7 @@ async def lifespan(app: FastAPI):
         await broker.close()
 
 
-app = FastAPI(title="worker", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="worker", version="0.1.1", lifespan=lifespan)
 app.mount("/metrics", make_asgi_app())
 
 

@@ -8,7 +8,7 @@ services:
   # Porta de entrada única: autentica (JWT), limita a taxa e encaminha para inference e orders.
   gateway:
     build: ./services/gateway
-    image: gateway:0.3.0
+    image: gateway:0.4.0
     environment:
       INFERENCE_URL: http://inference:8000
       ORDERS_URL: http://orders:8000
@@ -31,7 +31,7 @@ services:
 
   inference:
     build: ./services/inference
-    image: inference:0.2.0
+    image: inference:0.2.1
     environment:
       MODEL_VERSION: ${MODEL_VERSION}
       CPU_WORK_MS: ${CPU_WORK_MS}
@@ -51,7 +51,7 @@ services:
   # Recebe lotes, guarda no próprio banco e publica os itens no broker (outbox).
   orders:
     build: ./services/orders
-    image: orders:0.2.0
+    image: orders:0.2.1
     # Duas réplicas, como no Kubernetes: dividem o outbox e disputam o lock da agregação.
     deploy:
       replicas: 2
@@ -84,7 +84,7 @@ services:
   # Duas réplicas dividem a fila; nenhuma porta publicada (só /healthz, /readyz e /metrics internos).
   worker:
     build: ./services/worker
-    image: worker:0.1.0
+    image: worker:0.1.1
     deploy:
       replicas: 2
     environment:

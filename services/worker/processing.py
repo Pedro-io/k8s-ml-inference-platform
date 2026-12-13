@@ -43,6 +43,12 @@ INFERENCE_ATTEMPTS = Counter(
     "Calls to the inference service, by result (ok, retryable_error, client_error).",
     ["result"],
 )
+# Create every labelled series at 0 when the process starts: a counter that only
+# appears on its first increment hides that first jump from rate() and increase().
+for _outcome in ("processed", "invalid", "rejected_by_inference", "requeued"):
+    MESSAGES.labels(outcome=_outcome)
+for _result in ("ok", "retryable_error", "client_error"):
+    INFERENCE_ATTEMPTS.labels(result=_result)
 INFERENCE_LATENCY = Histogram(
     "worker_inference_call_seconds", "Duration of one call to the inference service."
 )

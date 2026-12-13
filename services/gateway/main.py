@@ -14,6 +14,7 @@ Its OpenAPI document (/docs, /openapi.json) is the public contract of the API.
 """
 
 import logging
+import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -23,7 +24,7 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from prometheus_client import Counter, start_http_server
+from prometheus_client import Counter, Histogram, start_http_server
 from pydantic import BaseModel, Field
 
 import auth
@@ -34,6 +35,12 @@ from ratelimit import build_limiter
 logging.basicConfig(level=settings.LOG_LEVEL)
 log = logging.getLogger("gateway")
 
+LATENCY = Histogram(
+    "gateway_request_duration_seconds",
+    "Time to answer a request, end to end as seen by the gateway, by route.",
+    ["route"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
 REQUESTS = Counter(
     "gateway_requests_total", "Requests handled, by route and status code.", ["route", "status"]
 )
@@ -87,7 +94,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ML inference platform - public API",
-    version="0.3.0",
+    version="0.4.0",
     description="Entry point of the platform. Get a token at /token, then send it as "
     "'Authorization: Bearer <token>'.",
     lifespan=lifespan,
@@ -112,6 +119,7 @@ DOCS_CSP = (
 @app.middleware("http")
 async def edge(request: Request, call_next):
     """Request id, body size limit, security headers and request metrics."""
+    started = time.perf_counter()
     request_id = uuid.uuid4().hex
     request.state.request_id = request_id
     declared = request.headers.get("content-length")
@@ -127,7 +135,9 @@ async def edge(request: Request, call_next):
     is_docs = request.url.path in ("/docs", "/docs/oauth2-redirect")
     response.headers["Content-Security-Policy"] = DOCS_CSP if is_docs else API_CSP
     route = request.scope.get("route")
-    REQUESTS.labels(route=getattr(route, "path", "unmatched"), status=str(response.status_code)).inc()
+    route_path = getattr(route, "path", "unmatched")
+    REQUESTS.labels(route=route_path, status=str(response.status_code)).inc()
+    LATENCY.labels(route=route_path).observe(time.perf_counter() - started)
     return response
 
 
