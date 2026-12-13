@@ -8,7 +8,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY settings.py auth.py ratelimit.py main.py ./
+COPY settings.py auth.py ratelimit.py resilience.py main.py ./
 
 # Never run as root.
 RUN useradd --uid 10001 --no-create-home app

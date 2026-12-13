@@ -3,6 +3,8 @@
 POST /batches stores the batch in this service's own database and answers 202
 right away; the items reach the worker asynchronously through RabbitMQ (see
 tasks.py). GET /batches/{id} returns the batch status and its predictions.
+GET /stats returns hourly totals per label, computed by a periodic job that only
+one replica runs at a time (lock with a lease in Redis, see leader.py).
 """
 
 import asyncio
@@ -10,7 +12,9 @@ import contextlib
 import logging
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
 
+import redis.asyncio as redis
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter, make_asgi_app
@@ -21,6 +25,7 @@ import db
 import settings
 import tasks
 from broker import Broker
+from leader import LeaseLock, run_as_leader
 
 logging.basicConfig(level=settings.LOG_LEVEL)
 log = logging.getLogger("orders")
@@ -42,6 +47,27 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(tasks.relay_outbox(pool, broker, wake), name="relay"),
         asyncio.create_task(tasks.consume_results(pool, broker), name="results"),
     ]
+    lock, client = None, None
+    if settings.REDIS_URL:
+        client = redis.Redis.from_url(
+            settings.REDIS_URL,
+            socket_connect_timeout=settings.REDIS_TIMEOUT_SECONDS,
+            socket_timeout=settings.REDIS_TIMEOUT_SECONDS,
+        )
+        lock = LeaseLock(client, "aggregator", settings.INSTANCE_ID, settings.LOCK_LEASE_SECONDS)
+        background.append(
+            asyncio.create_task(
+                run_as_leader(
+                    lock,
+                    lambda fence: tasks.aggregate_label_stats(pool, fence),
+                    settings.AGGREGATION_INTERVAL_SECONDS,
+                    settings.LOCK_RENEW_SECONDS,
+                ),
+                name="aggregator",
+            )
+        )
+    else:
+        log.warning("REDIS_URL not set: the aggregation job is disabled")
     app.state.pool, app.state.broker, app.state.wake = pool, broker, wake
     try:
         yield
@@ -51,11 +77,18 @@ async def lifespan(app: FastAPI):
         for task in background:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        if lock is not None:
+            # Hand over at once instead of after the lease expires.
+            with contextlib.suppress(redis.RedisError):
+                if lock.held:
+                    await lock.release()
+                    log.warning("%s released the aggregator lock", settings.INSTANCE_ID)
+            await client.aclose()
         await broker.close()
         await pool.close()
 
 
-app = FastAPI(title="orders", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="orders", version="0.2.1", lifespan=lifespan)
 app.mount("/metrics", make_asgi_app())
 
 
@@ -129,6 +162,33 @@ async def get_batch(batch_id: uuid.UUID) -> BatchStatus:
         completed=len(view.results),
         results=view.results,
     )
+
+
+class LastRun(BaseModel):
+    run_by: str
+    fencing_token: int
+    finished_at: datetime
+
+
+class HourTotals(BaseModel):
+    hour: datetime
+    totals: dict[str, int]
+
+
+class Stats(BaseModel):
+    hours: list[HourTotals]
+    last_run: LastRun | None
+
+
+@app.get("/stats", response_model=Stats)
+async def stats() -> Stats:
+    """Hourly totals per label in the last STATS_WINDOW_HOURS hours, and which
+    replica computed them last (the leader of the aggregation job)."""
+    try:
+        return Stats(**await db.get_stats(app.state.pool, settings.STATS_WINDOW_HOURS))
+    except OperationalError as error:
+        log.warning("could not read stats (%s)", type(error).__name__)
+        raise unavailable() from error
 
 
 @app.get("/healthz")

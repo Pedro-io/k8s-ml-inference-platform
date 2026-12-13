@@ -1,5 +1,6 @@
-# Redis usado como cache de predições (e, nos próximos passos, rate limit e lock).
-# Sem persistência em disco e com memória limitada (LRU): perder o cache não perde dados.
+# Redis: cache de predições (banco 0), rate limit do gateway (1) e lock com lease da agregação (2).
+# Sem persistência em disco e com memória limitada. Ao encher, descarta só chaves com prazo de
+# validade, as menos usadas (volatile-lru): o contador do fencing token, sem prazo, nunca sai.
 # Uma réplica basta: se o pod cair, a inferência continua respondendo sem cache (degradação).
 apiVersion: apps/v1
 kind: Deployment
@@ -31,7 +32,7 @@ spec:
             - --maxmemory
             - 64mb
             - --maxmemory-policy
-            - allkeys-lru
+            - volatile-lru
             - --save
             - ""
             - --appendonly

@@ -35,6 +35,8 @@ def gateway(monkeypatch):
     monkeypatch.setattr(settings, "JWT_SECRET", SECRET)
     monkeypatch.setattr(settings, "CLIENT_ID", "demo-client")
     monkeypatch.setattr(settings, "CLIENT_SECRET", "demo-secret")
+    monkeypatch.setattr(settings, "RETRY_BASE_SECONDS", 0.001)
+    monkeypatch.setattr(settings, "RETRY_MAX_SECONDS", 0.001)
     calls = []
 
     def default_answer(request):
@@ -201,6 +203,61 @@ def test_upstream_crash_is_a_generic_502(gateway):
     response = gateway.post("/predict", json={"text": "oi"}, headers=bearer(get_token(gateway)))
     assert response.status_code == 502
     assert "Traceback" not in response.text and "password" not in response.text
+
+
+def test_inference_pod_lost_mid_request_is_retried_transparently(gateway):
+    answers = iter([httpx.ConnectError("connection refused")])
+
+    def flaky(request):
+        error = next(answers, None)
+        if error:
+            raise error
+        return httpx.Response(200, json={"label": "positive"})
+
+    gateway.state["answer"] = flaky
+    response = gateway.post("/predict", json={"text": "oi"}, headers=bearer(get_token(gateway)))
+    assert response.status_code == 200
+    assert len(gateway.calls) == 2
+
+
+def test_batch_creation_is_not_retried(gateway):
+    gateway.state["answer"] = lambda r: httpx.Response(500)
+    response = gateway.post("/batches", json={"items": [{"text": "oi"}]}, headers=bearer(get_token(gateway)))
+    assert response.status_code == 502
+    assert len(gateway.calls) == 1  # a retry could create the batch twice
+
+
+def test_open_circuit_answers_503_without_calling_the_service(gateway):
+    def down(request):
+        raise httpx.ConnectError("connection refused")
+
+    gateway.state["answer"] = down
+    headers = bearer(get_token(gateway))
+    # 3 attempts per request; the 5th consecutive failure opens the circuit.
+    for _ in range(2):
+        gateway.post("/predict", json={"text": "oi"}, headers=headers)
+    calls_before = len(gateway.calls)
+    response = gateway.post("/predict", json={"text": "oi"}, headers=headers)
+    assert response.status_code == 503
+    assert int(response.headers["Retry-After"]) >= 1
+    assert len(gateway.calls) == calls_before  # failed fast
+    # orders has its own breaker: a broken inference does not block batches.
+    gateway.state["answer"] = lambda r: httpx.Response(202, json={"ok": True})
+    assert gateway.post("/batches", json={"items": [{"text": "oi"}]}, headers=headers).status_code == 202
+
+
+def test_stats_are_forwarded_to_orders(gateway):
+    gateway.state["answer"] = lambda r: httpx.Response(200, json={"hours": [], "last_run": None})
+    response = gateway.get("/stats", headers=bearer(get_token(gateway)))
+    assert response.status_code == 200
+    assert gateway.calls[-1].url.path == "/stats"
+    assert gateway.get("/stats").status_code == 401
+
+
+def test_latency_is_measured_per_route(gateway):
+    before = main.LATENCY.labels(route="/predict")._sum.get()
+    gateway.post("/predict", json={"text": "oi"}, headers=bearer(get_token(gateway)))
+    assert main.LATENCY.labels(route="/predict")._sum.get() > before
 
 
 def test_upstream_not_found_is_relayed(gateway):

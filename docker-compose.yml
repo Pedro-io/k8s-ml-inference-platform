@@ -8,7 +8,7 @@ services:
   # Porta de entrada única: autentica (JWT), limita a taxa e encaminha para inference e orders.
   gateway:
     build: ./services/gateway
-    image: gateway:0.1.0
+    image: gateway:0.4.0
     environment:
       INFERENCE_URL: http://inference:8000
       ORDERS_URL: http://orders:8000
@@ -31,7 +31,7 @@ services:
 
   inference:
     build: ./services/inference
-    image: inference:0.2.0
+    image: inference:0.2.1
     environment:
       MODEL_VERSION: ${MODEL_VERSION}
       CPU_WORK_MS: ${CPU_WORK_MS}
@@ -51,7 +51,10 @@ services:
   # Recebe lotes, guarda no próprio banco e publica os itens no broker (outbox).
   orders:
     build: ./services/orders
-    image: orders:0.1.1
+    image: orders:0.2.1
+    # Duas réplicas, como no Kubernetes: dividem o outbox e disputam o lock da agregação.
+    deploy:
+      replicas: 2
     environment:
       ORDERS_DB_HOST: orders-db
       ORDERS_DB_NAME: orders
@@ -60,12 +63,16 @@ services:
       BROKER_HOST: broker
       BROKER_USER: ${BROKER_USER}
       BROKER_PASSWORD: ${BROKER_PASSWORD}
+      # Banco 2 do Redis: lock com lease da agregação (0 é o cache, 1 o rate limit).
+      REDIS_URL: redis://cache:6379/2
     # Sem porta publicada: acesso só pelo gateway.
     # O banco é obrigatório (sem ele nada é gravado); o broker não: os lotes esperam no outbox.
     depends_on:
       orders-db:
         condition: service_healthy
       broker:
+        condition: service_started
+      cache:
         condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=2)"]
@@ -77,7 +84,7 @@ services:
   # Duas réplicas dividem a fila; nenhuma porta publicada (só /healthz, /readyz e /metrics internos).
   worker:
     build: ./services/worker
-    image: worker:0.1.0
+    image: worker:0.1.1
     deploy:
       replicas: 2
     environment:
@@ -96,11 +103,12 @@ services:
       timeout: 5s
       retries: 5
 
-  # Cache de predições: sem persistência em disco e com memória limitada; ao encher, descarta as
-  # chaves menos usadas (LRU). Perder o cache não perde dados, só torna as próximas predições mais lentas.
+  # Redis: cache de predições (banco 0), rate limit (1) e lock da agregação (2). Sem persistência em
+  # disco e com memória limitada. Ao encher, descarta só chaves com prazo de validade, as menos usadas
+  # (volatile-lru): o contador do fencing token, sem prazo, nunca é descartado.
   cache:
     image: redis:7.4.7-alpine
-    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "volatile-lru", "--save", "", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s

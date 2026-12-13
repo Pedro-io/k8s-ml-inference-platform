@@ -9,7 +9,14 @@ metadata:
 data:
   INFERENCE_URL: "http://inference"
   ORDERS_URL: "http://orders"
-  UPSTREAM_TIMEOUT_SECONDS: "5"
+  # Resiliência das chamadas internas: timeout por tentativa, retry com backoff (só chamadas
+  # idempotentes) e circuit breaker por serviço (abre após 5 falhas seguidas, testa após 10 s).
+  UPSTREAM_TIMEOUT_SECONDS: "2"
+  UPSTREAM_MAX_ATTEMPTS: "3"
+  RETRY_BASE_SECONDS: "0.1"
+  RETRY_MAX_SECONDS: "1"
+  BREAKER_FAILURE_THRESHOLD: "5"
+  BREAKER_RESET_SECONDS: "10"
   # Banco 1 do Redis: contadores de rate limit (o banco 0 é o cache de predições).
   REDIS_URL: "redis://cache:6379/1"
   # Alto o bastante para o teste de carga do HPA (~200 req/s). Para demonstrar o 429, reduza.

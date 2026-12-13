@@ -2,15 +2,19 @@
 
 - Authenticates every call (OAuth 2.0 client credentials -> JWT).
 - Routes explicit paths only: POST /predict -> inference;
-  POST /batches and GET /batches/{id} -> orders. Anything else is 404, so
+  POST /batches, GET /batches/{id} and GET /stats -> orders. Anything else is 404, so
   internal endpoints (such as the services' /metrics) are never exposed.
 - Validates request bodies at the edge, limits the rate per client, adds
   security headers and hides internal failures behind generic errors.
+- Protects itself from failing internal services: timeout per call, a circuit
+  breaker per service and retries with backoff for idempotent calls
+  (resilience.py).
 
 Its OpenAPI document (/docs, /openapi.json) is the public contract of the API.
 """
 
 import logging
+import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -20,16 +24,23 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from prometheus_client import Counter, start_http_server
+from prometheus_client import Counter, Histogram, start_http_server
 from pydantic import BaseModel, Field
 
 import auth
+import resilience
 import settings
 from ratelimit import build_limiter
 
 logging.basicConfig(level=settings.LOG_LEVEL)
 log = logging.getLogger("gateway")
 
+LATENCY = Histogram(
+    "gateway_request_duration_seconds",
+    "Time to answer a request, end to end as seen by the gateway, by route.",
+    ["route"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
 REQUESTS = Counter(
     "gateway_requests_total", "Requests handled, by route and status code.", ["route", "status"]
 )
@@ -37,7 +48,8 @@ AUTH_FAILURES = Counter("gateway_auth_failures_total", "Requests rejected for a 
 RATE_LIMITED = Counter("gateway_rate_limited_total", "Requests rejected by the rate limiter.", ["scope"])
 UPSTREAM_ERRORS = Counter(
     "gateway_upstream_errors_total",
-    "Failed calls to internal services, by service and kind (timeout, unreachable, server_error).",
+    "Failed calls to internal services, by service and kind "
+    "(timeout, unreachable, server_error, circuit_open).",
     ["upstream", "kind"],
 )
 
@@ -65,6 +77,12 @@ async def lifespan(app: FastAPI):
     app.state.inference = httpx.AsyncClient(base_url=settings.INFERENCE_URL, timeout=timeout)
     app.state.orders = httpx.AsyncClient(base_url=settings.ORDERS_URL, timeout=timeout)
     app.state.limiter = build_limiter()
+    app.state.breakers = {
+        name: resilience.CircuitBreaker(
+            name, settings.BREAKER_FAILURE_THRESHOLD, settings.BREAKER_RESET_SECONDS
+        )
+        for name in ("inference", "orders")
+    }
     if not settings.JWT_SECRET or not settings.CLIENT_SECRET:
         log.error("JWT_SECRET or GATEWAY_CLIENT_SECRET is not set: no token can be issued or accepted")
     try:
@@ -76,7 +94,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ML inference platform - public API",
-    version="0.1.0",
+    version="0.4.0",
     description="Entry point of the platform. Get a token at /token, then send it as "
     "'Authorization: Bearer <token>'.",
     lifespan=lifespan,
@@ -101,6 +119,7 @@ DOCS_CSP = (
 @app.middleware("http")
 async def edge(request: Request, call_next):
     """Request id, body size limit, security headers and request metrics."""
+    started = time.perf_counter()
     request_id = uuid.uuid4().hex
     request.state.request_id = request_id
     declared = request.headers.get("content-length")
@@ -116,7 +135,9 @@ async def edge(request: Request, call_next):
     is_docs = request.url.path in ("/docs", "/docs/oauth2-redirect")
     response.headers["Content-Security-Policy"] = DOCS_CSP if is_docs else API_CSP
     route = request.scope.get("route")
-    REQUESTS.labels(route=getattr(route, "path", "unmatched"), status=str(response.status_code)).inc()
+    route_path = getattr(route, "path", "unmatched")
+    REQUESTS.labels(route=route_path, status=str(response.status_code)).inc()
+    LATENCY.labels(route=route_path).observe(time.perf_counter() - started)
     return response
 
 
@@ -183,19 +204,37 @@ Claims = Annotated[dict, Depends(authenticated)]
 
 async def forward(
     upstream: str, client: httpx.AsyncClient, method: str, path: str, request: Request,
-    body: bytes | None = None,
+    body: bytes | None = None, *, idempotent: bool,
 ) -> Response:
-    """Call an internal service and relay its answer.
+    """Call an internal service (timeout, circuit breaker, retry) and relay its answer.
+
+    `idempotent`: the call may be repeated without changing the result, so
+    transient failures are retried. Creating a batch is not idempotent (a retry
+    after a lost answer could create the batch twice), so it is never retried.
 
     4xx answers (validation errors, batch not found) are relayed as they are.
-    Timeouts, unreachable services and 5xx become generic 504/502 errors: no
-    internal detail reaches the client.
+    Timeouts, unreachable services, 5xx and an open circuit become generic
+    504/502/503 errors: no internal detail reaches the client.
     """
     headers = {"X-Request-ID": request.state.request_id}
     if body is not None:
         headers["Content-Type"] = "application/json"
     try:
-        upstream_response = await client.request(method, path, content=body, headers=headers)
+        upstream_response = await resilience.call(
+            app.state.breakers[upstream], client, method, path,
+            idempotent=idempotent,
+            max_attempts=settings.UPSTREAM_MAX_ATTEMPTS,
+            backoff_base=settings.RETRY_BASE_SECONDS,
+            backoff_cap=settings.RETRY_MAX_SECONDS,
+            content=body, headers=headers,
+        )
+    except resilience.CircuitOpen as error:
+        UPSTREAM_ERRORS.labels(upstream=upstream, kind="circuit_open").inc()
+        return JSONResponse(
+            {"detail": "service unavailable"},
+            status_code=503,
+            headers={"Retry-After": str(int(error.retry_after + 0.5))},
+        )
     except httpx.TimeoutException:
         UPSTREAM_ERRORS.labels(upstream=upstream, kind="timeout").inc()
         log.warning("%s timed out (request %s)", upstream, request.state.request_id)
@@ -266,7 +305,8 @@ class BatchStatus(BaseModel):
 async def predict(payload: PredictRequest, request: Request, claims: Claims) -> Response:
     """Synchronous prediction (the inference service answers right away)."""
     return await forward(
-        "inference", app.state.inference, "POST", "/predict", request, payload.model_dump_json().encode()
+        "inference", app.state.inference, "POST", "/predict", request,
+        payload.model_dump_json().encode(), idempotent=True,
     )
 
 
@@ -274,14 +314,39 @@ async def predict(payload: PredictRequest, request: Request, claims: Claims) -> 
 async def create_batch(payload: BatchRequest, request: Request, claims: Claims) -> Response:
     """Asynchronous batch: answers 202 at once; poll GET /batches/{batch_id}."""
     return await forward(
-        "orders", app.state.orders, "POST", "/batches", request, payload.model_dump_json().encode()
+        "orders", app.state.orders, "POST", "/batches", request,
+        payload.model_dump_json().encode(), idempotent=False,
     )
 
 
 @app.get("/batches/{batch_id}", tags=["batches"], responses={200: {"model": BatchStatus}})
 async def get_batch(batch_id: uuid.UUID, request: Request, claims: Claims) -> Response:
     """Status of a batch and its predictions."""
-    return await forward("orders", app.state.orders, "GET", f"/batches/{batch_id}", request)
+    return await forward(
+        "orders", app.state.orders, "GET", f"/batches/{batch_id}", request, idempotent=True
+    )
+
+
+class HourTotals(BaseModel):
+    hour: str
+    totals: dict[str, int]
+
+
+class LastRun(BaseModel):
+    run_by: str
+    fencing_token: int
+    finished_at: str
+
+
+class Stats(BaseModel):
+    hours: list[HourTotals]
+    last_run: LastRun | None
+
+
+@app.get("/stats", tags=["batches"], responses={200: {"model": Stats}})
+async def stats(request: Request, claims: Claims) -> Response:
+    """Hourly totals per label, computed periodically by one orders replica."""
+    return await forward("orders", app.state.orders, "GET", "/stats", request, idempotent=True)
 
 
 # ---- health -----------------------------------------------------------------
@@ -294,5 +359,6 @@ async def healthz() -> dict:
 @app.get("/readyz", include_in_schema=False)
 async def readyz() -> dict:
     """The gateway has no required dependency: internal failures are answered
-    per request (502/504) and the rate limiter fails open without Redis."""
+    per request (502/503/504, circuit breaker) and the rate limiter fails open
+    without Redis."""
     return {"status": "ready"}

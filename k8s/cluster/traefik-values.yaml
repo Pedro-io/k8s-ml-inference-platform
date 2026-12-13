@@ -13,9 +13,21 @@ providers:
 # aplicação, por isso o listener aceita rotas de todos os namespaces.
 gateway:
   listeners:
+    # HTTP (porta 80 da máquina): só redireciona para HTTPS (k8s/cluster/https-redirect.yaml).
     web:
       port: 8000
       protocol: HTTP
+      namespacePolicy:
+        from: All
+    # HTTPS (porta 443 da máquina): o TLS termina aqui, no Traefik. O certificado vem do Secret
+    # local-tls, criado por make tls a partir de .certs/ (CA local, fora do Git). Dentro do cluster
+    # o tráfego segue em HTTP até o gateway.
+    websecure:
+      port: 8443
+      protocol: HTTPS
+      mode: Terminate
+      certificateRefs:
+        - name: local-tls
       namespacePolicy:
         from: All
 
@@ -29,6 +41,13 @@ ports:
     nodePort: 30080
   websecure:
     nodePort: 30443
+
+# Certificado padrão: um cliente que conecta por IP (https://127.0.0.1) não envia o nome do servidor
+# (SNI), e sem isto o Traefik responderia com o próprio certificado autoassinado ("TRAEFIK DEFAULT CERT").
+tlsStore:
+  default:
+    defaultCertificate:
+      secretName: local-tls
 
 # O painel do Traefik não é exposto.
 ingressRoute:

@@ -1,5 +1,7 @@
 # Segredos locais: só o .env.example é versionado
 .env
+# CA local e chaves do TLS (make tls)
+.certs/
 
 # Python
 .venv/

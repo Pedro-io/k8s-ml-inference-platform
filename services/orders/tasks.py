@@ -5,6 +5,8 @@
   the database and are published when the broker is back.
 - consume_results: stores the predictions the worker sends back. Redelivered
   results are ignored by the database primary key (idempotent consumer).
+- aggregate_label_stats: hourly totals per label. Runs only in the replica that
+  holds the lock (leader.run_as_leader), with the lease's fencing token.
 
 Delivery semantics end to end: at-least-once. A crash after publishing and
 before marking an item as published republishes it; duplicates are harmless
@@ -25,6 +27,7 @@ from pydantic import BaseModel, Field, ValidationError
 import db
 import settings
 from broker import EXCHANGE, REQUESTS_QUEUE, RESULTS_QUEUE, Broker
+from leader import StaleLeader
 
 log = logging.getLogger("orders.tasks")
 
@@ -37,6 +40,18 @@ RESULTS_RECEIVED = Counter(
     "(stored, duplicate, invalid, unknown_item).",
     ["outcome"],
 )
+
+AGGREGATION_RUNS = Counter(
+    "orders_aggregation_runs_total",
+    "Runs of the aggregation singleton in this replica, by result (ok, stale).",
+    ["result"],
+)
+# Create every labelled series at 0 when the process starts: a counter that only
+# appears on its first increment hides that first jump from rate() and increase().
+for _outcome in ("stored", "duplicate", "invalid", "unknown_item"):
+    RESULTS_RECEIVED.labels(outcome=_outcome)
+for _result in ("ok", "stale"):
+    AGGREGATION_RUNS.labels(result=_result)
 
 LABELS = ("negative", "neutral", "positive")
 
@@ -194,3 +209,20 @@ async def consume_results(pool: AsyncConnectionPool, broker: Broker) -> None:
             )
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30)
+
+
+async def aggregate_label_stats(pool: AsyncConnectionPool, fence: int) -> None:
+    """The singleton job: called by leader.run_as_leader only while this
+    replica holds the lock. Raises StaleLeader if the database has already
+    seen a newer fencing token."""
+    counted = await db.aggregate_label_stats(
+        pool, fence, settings.INSTANCE_ID, settings.STATS_WINDOW_HOURS
+    )
+    if counted is None:
+        AGGREGATION_RUNS.labels(result="stale").inc()
+        raise StaleLeader(fence)
+    AGGREGATION_RUNS.labels(result="ok").inc()
+    log.info(
+        "aggregation run by %s (fencing token %d): %d predictions in the last %dh",
+        settings.INSTANCE_ID, fence, counted, settings.STATS_WINDOW_HOURS,
+    )

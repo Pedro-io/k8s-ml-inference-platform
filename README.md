@@ -3,87 +3,89 @@
 Projeto Integrador da disciplina Sistemas Distribuídos e Computação em Nuvem (PUC Minas).
 Autor: Pedro Henrique Rodrigues da Silva.
 
-Um sistema de microsserviços que classifica o sentimento de textos (`negative`, `neutral`, `positive`). Ele atende
-predições **síncronas**, processa **lotes assíncronos** por um broker de mensagens, **escala sozinho** conforme a
-carga e **continua funcionando** quando um componente cai. Roda em Docker Compose (desenvolvimento) e em Kubernetes
-(demonstração).
+**Parte 1: o projeto**
 
-**Parte 1: apresentação**
-
-1. [O problema](#1-o-problema)
+1. [A ideia](#1-a-ideia)
 2. [Arquitetura](#2-arquitetura)
 3. [Como uma requisição percorre o sistema](#3-como-uma-requisição-percorre-o-sistema)
-4. [Decisões de projeto por unidade](#4-decisões-de-projeto-por-unidade)
-5. [Demonstração](#5-demonstração)
-6. [Resultados](#6-resultados)
-7. [Situação e próximos passos](#7-situação-e-próximos-passos)
+4. [O que foi feito](#4-o-que-foi-feito)
+5. [Resultados](#5-resultados)
 
-**Parte 2: referência técnica**
+**Parte 2: runbook**
 
-8. [Como executar](#8-como-executar)
-9. [Gateway](#9-gateway)
-10. [Cache de predições](#10-cache-de-predições)
-11. [Lotes assíncronos](#11-lotes-assíncronos)
-12. [Testes e auditoria](#12-testes-e-auditoria)
+6. [Pré-requisitos](#6-pré-requisitos)
+7. [Docker Compose (desenvolvimento)](#7-docker-compose-desenvolvimento)
+8. [Kubernetes (demonstração)](#8-kubernetes-demonstração)
+9. [Cenários de falha](#9-cenários-de-falha)
+10. [Observabilidade](#10-observabilidade)
+11. [Testes e auditoria](#11-testes-e-auditoria)
+12. [Referência dos comandos](#12-referência-dos-comandos)
 13. [Estrutura do repositório](#13-estrutura-do-repositório)
 
 ---
 
-# Parte 1: apresentação
+# Parte 1: o projeto
 
-## 1. O problema
+## 1. A ideia
 
-Servir um modelo de aprendizado de máquina para muitos clientes ao mesmo tempo, de forma distribuída. O sistema
-precisa:
+Uma loja online recebe milhares de avaliações de clientes por dia e precisa saber, para cada uma, se ela é
+positiva, negativa ou neutra. Este projeto é a plataforma que serve esse modelo de classificação de sentimento
+(`negative`, `neutral`, `positive`) para muitos clientes ao mesmo tempo, de forma distribuída.
 
-| Requisito | Como o sistema atende |
+O foco não é o modelo, e sim a engenharia de sistemas distribuídos em volta dele. Por isso o modelo é o *mock*
+determinístico do starter kit da disciplina: o mesmo texto sempre recebe a mesma resposta, e cada predição gasta
+um tempo fixo de CPU para simular um modelo real.
+
+| Requisito | Como a plataforma atende |
 |---|---|
-| Responder predições na hora | caminho síncrono: gateway → serviço de inferência |
-| Aceitar lotes grandes para processar depois | caminho assíncrono: lote → fila (RabbitMQ) → workers |
-| Escalar conforme a carga | réplicas + HPA (escala automática por CPU) no Kubernetes |
-| Guardar histórico e reaproveitar respostas | banco próprio do serviço de lotes + cache no Redis |
-| Continuar operando quando algo falha | réplicas, health checks, retry, outbox e degradação sem cache |
-
-O modelo é o *mock* determinístico do starter kit (o mesmo texto sempre gera a mesma resposta). O foco do projeto
-é a engenharia de sistemas distribuídos em volta dele, não o modelo.
+| Responder uma predição na hora | caminho síncrono: gateway, serviço de inferência e cache |
+| Aceitar lotes grandes para processar depois | caminho assíncrono: lote, fila no RabbitMQ e workers |
+| Escalar conforme a carga | réplicas e HPA (escala automática por CPU) no Kubernetes |
+| Guardar o histórico e reaproveitar respostas | banco próprio do serviço de lotes e cache no Redis |
+| Continuar operando quando algo falha | réplicas, health checks, retry, circuit breaker, outbox e degradação sem cache |
+| Executar uma tarefa periódica sem duplicá-la | eleição de líder por lock com *lease* entre as réplicas |
+| Proteger a entrada | TLS, autenticação OAuth 2.0 com JWT, rate limit e cabeçalhos de segurança |
 
 ## 2. Arquitetura
 
 ![Arquitetura](proposta/arquitetura.png)
 
-O diagrama é o da proposta (Checkpoint 1). Tudo nele já está implementado, exceto três itens dos próximos passos
-([seção 7](#7-situação-e-próximos-passos)): o TLS no Traefik, o lock com *lease* do `orders` e a faixa de
-observabilidade (Prometheus, Grafana e Jaeger; hoje cada serviço já expõe as suas métricas em `/metrics`).
+O diagrama é o da proposta de arquitetura. Tudo nele foi implementado, com uma diferença de escopo: a faixa de
+observabilidade ficou com as métricas (Prometheus e Grafana); o rastreamento distribuído (OTel Collector e Jaeger)
+e os logs JSON com `trace_id` não foram implementados.
 
 Quatro serviços, cada um com uma responsabilidade e os seus próprios dados:
 
 | Serviço | Responsabilidade | Dados que possui | Réplicas (K8s) |
 |---|---|---|---|
-| `gateway` | Entrada única: autenticação (OAuth 2.0 + JWT), rate limit, validação, cabeçalhos de segurança | nenhum | 2 a 6 (HPA) |
-| `inference` | Serve o modelo; cache das predições | cache no Redis | 2 a 8 (HPA) |
-| `orders` | Recebe lotes, guarda o histórico, entrega os itens à fila e grava os resultados | `orders-db` (PostgreSQL), exclusivo | 2 |
-| `worker` | Consome a fila, chama a inferência e devolve o resultado pela fila | nenhum (stateless) | 2 |
+| `gateway` | entrada única: autenticação, rate limit, validação, cabeçalhos de segurança, timeout, retry e circuit breaker | nenhum | 2 a 6 (HPA) |
+| `inference` | serve o modelo, com cache das predições | cache no Redis | 2 a 8 (HPA) |
+| `orders` | recebe lotes, guarda o histórico, entrega os itens à fila, grava os resultados e calcula estatísticas periódicas (só a réplica líder) | `orders-db` (PostgreSQL), exclusivo | 2 |
+| `worker` | consome a fila, chama a inferência e devolve o resultado pela fila | nenhum (stateless) | 2 |
 
-Infraestrutura: RabbitMQ 4.1 (filas *quorum* e DLQs), PostgreSQL 17, Redis 7.4; no Kubernetes, Traefik
-(Gateway API) na entrada e metrics-server para o HPA. Serviços em Python 3.12 + FastAPI.
+Infraestrutura: RabbitMQ 4.1 (filas *quorum* e DLQs), PostgreSQL 17 e Redis 7.4. No Kubernetes, Traefik na
+entrada (Gateway API, com TLS), metrics-server para o HPA e kube-prometheus-stack para as métricas. Os serviços
+são escritos em Python 3.12 com FastAPI.
 
 Três regras de fronteira:
+
 - **Uma porta de entrada:** só o gateway é acessível de fora. Inferência e `orders` não têm porta nem rota pública.
 - **Banco por serviço:** só o `orders` acessa o `orders-db`. O worker não grava no banco: devolve o resultado pela
   fila e o dono dos dados grava.
-- **Contratos explícitos:** REST com OpenAPI entre cliente e serviços; mensagens JSON validadas nas filas.
+- **Contratos explícitos:** REST com OpenAPI entre o cliente e a plataforma; mensagens JSON validadas nas filas.
 
 ## 3. Como uma requisição percorre o sistema
 
 ### Caminho síncrono: uma predição
 
 ```
-cliente → Traefik → gateway → inference ⇄ Redis
+cliente → Traefik (TLS) → gateway → inference ⇄ Redis
 ```
 
 1. O cliente troca `client_id` e `client_secret` por um token JWT em `POST /token`.
 2. Envia `POST /predict` com o token. Sem token válido, o gateway responde `401` e nada segue adiante.
-3. O gateway confere o token e o limite de requisições, valida o corpo e encaminha à inferência (com timeout).
+3. O gateway confere o token e o limite de requisições, valida o corpo e encaminha à inferência, com timeout,
+   circuit breaker e retry com backoff.
 4. A inferência procura a resposta no Redis. Se achar, responde na hora (`"cached": true`); se não, calcula e guarda.
 
 ### Caminho assíncrono: um lote
@@ -94,254 +96,423 @@ cliente → gateway → orders → [banco] → RabbitMQ → worker → inference
                        └──── resultados ─────┘
 ```
 
-1. `POST /batches` com até 1000 textos. O `orders` grava o lote no seu banco e responde **`202 Accepted`** na hora.
+1. `POST /batches` com até 1000 textos. O `orders` grava o lote no seu banco e responde `202 Accepted` na hora.
 2. Em segundo plano, o `orders` publica cada item na fila `batch.requests` (padrão *outbox*: nada se perde mesmo se
    o RabbitMQ estiver fora).
 3. Os workers consomem os itens, chamam a inferência e publicam o resultado em `batch.results`.
 4. O `orders` grava cada resultado no histórico, ignorando repetições.
 5. O cliente consulta `GET /batches/{id}` até o status ser `completed`.
 
-## 4. Decisões de projeto por unidade
+## 4. O que foi feito
 
-| Unidade | O que o projeto exige | O que foi feito | Situação |
-|---|---|---|---|
-| U01 Comunicação | síncrono + assíncrono; contrato; idempotência; semântica de entrega; DLQ | REST com OpenAPI no gateway; RabbitMQ entre `orders` e workers; entrega *at-least-once* com consumidor idempotente (chave primária no banco); DLQ para mensagens inválidas e limite de 3 entregas | ✅ |
-| U02 Coordenação | lock, eleição de líder ou relógio lógico | réplicas do `orders` dividem o outbox com `FOR UPDATE SKIP LOCKED`; lock com *lease* no Redis para a tarefa periódica | ⏳ lock em desenvolvimento |
-| U03 Dados e falhas | banco por serviço; cache justificado; réplicas e health checks; degradação | banco exclusivo do `orders`; cache com chave versionada, TTL de 1 h e consistência eventual; probes de liveness e readiness; sem Redis a inferência segue respondendo | ✅ |
-| U04 Nuvem | modelo de serviço, implantação e custo | análise no relatório final | ⏳ relatório |
-| U05 Contêineres e K8s | Dockerfile por serviço; Compose; manifestos; HPA | Dockerfiles sem root e com versão fixa; Compose com tudo; Deployment, Service, Gateway API, ConfigMap, Secret, probes, limits; StatefulSet para banco e broker; HPA demonstrado | ✅ (falta TLS) |
-| U06 Microsserviços | 3+ serviços; gateway; resiliência; eventos | 4 serviços; gateway como entrada única; timeout e retry com backoff exponencial e *jitter*; processamento por eventos | ⏳ circuit breaker |
-| U07 Observabilidade e segurança | métricas, logs, traces; JWT; segredos fora do código | JWT no gateway; segredos em `.env` e Secrets, nunca no Git; `/metrics` em todos os serviços | ⏳ Prometheus, Grafana, traces |
+### Visão por unidade da disciplina
 
-## 5. Demonstração
-
-Com o ambiente no ar (`make up`, ver a [seção 8](#8-como-executar)):
-
-```sh
-# 1. todos os serviços no ar
-make ps
-
-# 2. sem token: recusado na entrada (401)
-curl -s -w ' %{http_code}\n' 127.0.0.1:8080/predict -H 'Content-Type: application/json' -d '{"text": "oi"}'
-
-# 3. obter um token
-set -a; . ./.env; set +a
-TOKEN=$(curl -s 127.0.0.1:8080/token -d grant_type=client_credentials \
-        -d client_id="$GATEWAY_CLIENT_ID" --data-urlencode client_secret="$GATEWAY_CLIENT_SECRET" \
-        | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
-
-# 4. predição síncrona; repetida, vem do cache ("cached": true)
-curl -s 127.0.0.1:8080/predict -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"text": "o pedido chegou rápido"}'
-
-# 5. lote assíncrono (202) e a consulta do resultado
-curl -s 127.0.0.1:8080/batches -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"items": [{"text": "chegou rápido"}, {"text": "veio quebrado"}, {"text": "ok"}]}'
-curl -s 127.0.0.1:8080/batches/<batch_id> -H "Authorization: Bearer $TOKEN"
-
-# 6. tolerância a falha: com o RabbitMQ parado, um lote novo continua sendo aceito
-docker compose stop broker      # crie um lote: fica "accepted", guardado no banco
-docker compose start broker     # o lote é publicado e processado sozinho
-```
-
-Painel do RabbitMQ (filas e DLQs): `http://127.0.0.1:15672`, com o usuário e a senha do `.env`.
-Contrato da API: `http://127.0.0.1:8080/docs`.
-
-## 6. Resultados
-
-| Teste | Resultado |
+| Unidade | O que foi feito |
 |---|---|
-| Carga pelo gateway no Kubernetes (16 clientes, 150 s) | 31.560 requisições, **0 erros**, 210 req/s; latência p50 52 ms, p95 234 ms |
-| Escala automática (HPA) sob essa carga | gateway de 2 para 6 réplicas, inferência de 2 para 8 |
-| Lote de 500 itens com um worker derrubado no meio | `completed 500/500`, nenhuma mensagem perdida |
-| Mesma mensagem entregue 3 vezes | 1 registro no banco (as repetições são ignoradas) |
-| RabbitMQ parado | lotes aceitos e guardados; processados quando ele voltou |
-| Redis parado | inferência segue respondendo, só sem cache |
-| Inferência parada durante um lote | workers repetem com espera crescente; o lote completa quando ela volta |
-| Reconstrução do zero (`git clone` + `make up`, sem cache) | 8 contêineres saudáveis em 27 s |
-| Testes automatizados e auditoria de dependências | 44 testes passando; nenhuma vulnerabilidade conhecida |
+| U01 Comunicação | REST com contrato OpenAPI no gateway; RabbitMQ entre `orders` e workers; entrega *at-least-once* com consumidor idempotente (chave primária no banco); DLQ para mensagens inválidas e limite de 3 entregas por mensagem |
+| U02 Coordenação | réplicas do `orders` dividem o outbox com `FOR UPDATE SKIP LOCKED`; eleição de líder por lock com *lease* no Redis, com renovação e *fencing token* conferido no banco, para a agregação periódica |
+| U03 Dados e falhas | banco exclusivo do `orders`; cache com chave versionada e TTL de 1 h; probes de liveness e readiness; a inferência continua respondendo sem o Redis |
+| U04 Nuvem | modelo de serviço, modelo de implantação e custo analisados no relatório |
+| U05 Contêineres e Kubernetes | Dockerfile por serviço, sem root e com versões fixas; Compose com tudo; Deployment, Service, Gateway API, ConfigMap, Secret, probes, requests e limits; StatefulSet para banco e broker; HPA; TLS na entrada |
+| U06 Microsserviços | 4 serviços; gateway como entrada única; timeout, circuit breaker e retry com backoff exponencial e *jitter* no gateway e no worker; processamento orientado a eventos |
+| U07 Observabilidade e segurança | métricas de todos os serviços e do RabbitMQ no Prometheus, Grafana e consultas de exemplo; JWT no gateway; segredos em `.env` e Secrets, nunca no Git |
 
-Observação: sob carga, o **gateway virou o gargalo** (6 réplicas no limite de CPU, enquanto a inferência sobrava,
-porque muitas respostas vinham do cache). Validar o token e o limite de requisições custa mais do que responder do
-cache: é o custo de centralizar a entrada.
-
-## 7. Situação e próximos passos
-
-| Marco | Situação |
-|---|---|
-| Checkpoint 1: proposta de arquitetura | entregue (tag `checkpoint-1`) |
-| Checkpoint 2: todos os serviços no Docker Compose | entregue (tag `checkpoint-2`); os mesmos serviços também rodam no Kubernetes |
-| Entrega final | em andamento |
-
-Até a entrega final:
-1. **Resiliência e coordenação:** circuit breaker entre gateway e inferência; lock com *lease* para a tarefa
-   periódica do `orders`.
-2. **Observabilidade:** Prometheus, dashboard no Grafana, traces distribuídos (OpenTelemetry + Jaeger) e logs
-   estruturados com o identificador do trace.
-3. **Kubernetes:** TLS na entrada.
-4. **Relatório e seminário:** análise de nuvem e custo, roteiro da demonstração e declaração do uso de IA.
-
----
-
-# Parte 2: referência técnica
-
-## 8. Como executar
-
-### Pré-requisitos
-
-- Docker com Compose v2 (`docker compose version`)
-- GNU Make
-- Python 3.12 (para o gerador de carga e os testes)
-- Para o Kubernetes: [kind](https://kind.sigs.k8s.io/) v0.33.0, `kubectl` e `helm` 3
-
-### Docker Compose
-
-```sh
-make up        # cria o .env a partir do .env.example e sobe os serviços
-make ps        # estado dos contêineres
-make down      # para tudo (make clean também apaga os dados)
-make help      # todos os comandos
-```
-
-| Serviço | Endereço | Observação |
-|---|---|---|
-| gateway | `127.0.0.1:8080` | **única entrada da API**; contrato em `/docs` |
-| inference | `inference:8000` | apenas na rede interna |
-| orders | `orders:8000` | apenas na rede interna |
-| worker (2 réplicas) | sem porta publicada | consome a fila |
-| broker (RabbitMQ) | `127.0.0.1:15672` | painel de administração |
-| cache (Redis) | `cache:6379` | apenas na rede interna |
-| orders-db (PostgreSQL) | `orders-db:5432` | apenas na rede interna; exclusivo do `orders` |
-
-> Use `127.0.0.1` em vez de `localhost`. As portas são publicadas só em IPv4, e `localhost` costuma resolver
-> primeiro para IPv6 (`::1`); o cliente perde cerca de 200 ms antes de cair para IPv4, inflando as medições.
-
-### Kubernetes (kind)
-
-```sh
-make cluster          # cria o cluster e instala Gateway API (CRDs), Traefik e metrics-server
-make k8s-up           # cria os Secrets a partir do .env, builda as imagens, carrega no kind e aplica k8s/app
-make k8s-status       # pods, services, rotas, HPA e volumes
-make context          # aponta o kubectl e o k9s para o cluster (namespace ml-platform)
-make k8s-down         # remove a aplicação (mantém o cluster)
-make cluster-delete   # apaga o cluster
-```
-
-A API fica em `127.0.0.1` (porta 80), com o mesmo fluxo de token do Compose. Para ver o HPA escalar:
-
-```sh
-python3 tools/loadgen.py --url http://127.0.0.1/predict --token "$TOKEN" --concurrency 16 --duration 180
-kubectl --context kind-sdcn -n ml-platform get hpa -w
-```
-
-| Componente | Versão | Papel |
-|---|---|---|
-| Kubernetes (kindest/node) | v1.36.4 | cluster de um nó, fixado por digest |
-| Gateway API (CRDs) | v1.6.3 | API padrão de entrada (`Gateway`, `HTTPRoute`) |
-| Traefik (chart 42.4.1) | v3.7.19 | controlador de entrada em `127.0.0.1:80` |
-| metrics-server (chart 3.14.0) | v0.9.0 | métricas de CPU e memória para o HPA |
-
-- A única rota pública leva ao gateway, e só nos caminhos do contrato (`/token`, `/predict`, `/batches`, `/docs`,
-  `/openapi.json`); qualquer outro caminho responde `404`.
-- Senhas, a chave dos JWT e as credenciais do cliente chegam ao cluster como Secrets criados por `make k8s-secrets`
-  a partir do `.env`; nenhum manifesto versionado contém senha.
-- Postgres e RabbitMQ rodam como StatefulSet com volume persistente: os dados sobrevivem à recriação dos pods.
-- Os comandos do Makefile usam sempre `--context kind-sdcn`, para nunca agir sobre outro cluster do kubeconfig.
-
-## 9. Gateway
+### Gateway
 
 | Proteção | Como |
 |---|---|
-| Autenticação | OAuth 2.0 *client credentials*: `POST /token` (formulário `grant_type`, `client_id`, `client_secret`) devolve um JWT HS256 de 15 min com `iss`, `aud` e `exp`. Toda rota protegida confere assinatura, validade, emissor e público; `alg: none` e outros algoritmos são recusados. Sem token válido: `401` |
-| Rotas explícitas | só `POST /predict`, `POST /batches` e `GET /batches/{id}` são encaminhadas; nada de proxy genérico |
-| Validação na borda | o corpo é validado com os mesmos limites dos serviços; corpo acima de 6 MB: `413` |
-| Rate limit | janela fixa de 1 minuto por cliente, contada no Redis (compartilhada entre réplicas); `/token` limitado a 30 por minuto por `client_id`; excesso: `429` com `Retry-After`. Sem Redis, libera (*fail open*) |
-| Erros internos | timeout de 5 s; falha ou erro 5xx de um serviço interno vira `504` ou `502` genérico, sem detalhe interno |
-| Cabeçalhos | `Content-Security-Policy`, `X-Frame-Options: DENY`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `X-Request-ID`; sem cabeçalho `server` |
-| CORS | fechado (nenhuma origem de navegador autorizada) |
-| Métricas | porta separada (9000), sem rota pública |
+| Autenticação | OAuth 2.0 *client credentials*: `POST /token` devolve um JWT HS256 de 15 min com `iss`, `aud` e `exp`. Toda rota protegida confere assinatura, validade, emissor e público; `alg: none` e outros algoritmos são recusados |
+| Rotas explícitas | só `POST /predict`, `POST /batches`, `GET /batches/{id}` e `GET /stats` são encaminhadas; qualquer outro caminho responde `404` |
+| Validação na borda | o corpo é validado com os mesmos limites dos serviços; corpo acima de 6 MB responde `413` |
+| Rate limit | janela de 1 minuto por cliente, contada no Redis e compartilhada entre as réplicas; `/token` limitado a 30 por minuto por `client_id`; excesso responde `429` com `Retry-After`. Sem Redis, libera (*fail open*) |
+| Timeout | 2 s por tentativa: um serviço lento nunca prende o gateway |
+| Retry | só em chamadas idempotentes (`POST /predict`, `GET /batches/{id}`, `GET /stats`): até 3 tentativas com backoff exponencial e *jitter*, em conexão recusada ou caída e em respostas 5xx. `POST /batches` nunca é repetido, porque poderia criar o lote duas vezes |
+| Circuit breaker | um por serviço interno: abre após 5 falhas seguidas e responde `503` na hora, sem chamar o serviço; após 10 s deixa passar uma chamada de teste e fecha se ela der certo |
+| Erros internos | viram `502`, `503` ou `504` genéricos, sem detalhe da infraestrutura |
+| Cabeçalhos | `Content-Security-Policy`, `X-Frame-Options: DENY`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `X-Request-ID`; CORS fechado |
 
-As credenciais são comparadas em tempo constante (`hmac.compare_digest`): o tempo de resposta não revela quantos
-caracteres de um segredo chutado estavam certos.
+As credenciais do cliente são comparadas em tempo constante, para que o tempo de resposta não revele quantos
+caracteres de um segredo tentado estavam certos.
 
-## 10. Cache de predições
+### Cache de predições
 
 A inferência usa *cache-aside*: procura a predição no Redis antes de calcular e grava o resultado depois.
 
 | Decisão | Escolha | Por quê |
 |---|---|---|
-| Chave | `pred:{MODEL_VERSION}:{sha256(texto)}` | uma versão nova do modelo nunca usa resultado da antiga; o texto do cliente não é guardado |
-| TTL | 3600 s (`CACHE_TTL_SECONDS`) | limita a memória e o tempo de vida de cada entrada |
-| Consistência | eventual, limitada pelo TTL | o modelo é determinístico: para a mesma versão, o valor em cache é sempre o que o modelo calcularia |
-| Memória do Redis | 64 MB, política `allkeys-lru`, sem persistência | é cache: perder os dados só deixa as próximas predições mais lentas |
-| Redis fora do ar | a inferência continua respondendo sem cache | timeouts de 0,2 s e, após uma falha, o cache é ignorado por 5 s antes de nova tentativa |
-| Readiness | continua pronta com o Redis fora | o cache é otimização, não dependência; tirar todas as réplicas do ar transformaria a queda do cache em queda do serviço |
+| Chave | `pred:{versão do modelo}:{sha256(texto)}` | uma versão nova do modelo nunca usa resultado da antiga; o texto do cliente não é guardado |
+| TTL | 1 h | limita a memória ocupada |
+| Consistência | uma entrada nunca fica desatualizada | o modelo é determinístico e a versão faz parte da chave |
+| Redis fora do ar | a inferência continua respondendo, só sem cache | timeout de 0,2 s e, após uma falha, o cache é ignorado por 5 s |
+| Readiness | continua pronta sem o Redis | o cache é otimização; tirar as réplicas do ar transformaria a queda do cache em queda do serviço |
 
-Métrica: `cache_lookups_total{result="hit|miss|error|skipped"}`.
+### Lotes assíncronos
 
-## 11. Lotes assíncronos
+- **Outbox transacional:** o `POST /batches` só grava no banco, numa transação. Uma tarefa em segundo plano publica
+  os itens pendentes e marca cada um só depois da confirmação do broker. Com o RabbitMQ fora, os lotes continuam
+  sendo aceitos.
+- **Semântica *at-least-once* com consumidor idempotente:** um item pode ser entregue mais de uma vez, mas a chave
+  primária `(batch_id, item_id)` faz a repetição ser ignorada. O efeito final é o de uma entrega única.
+- **Filas *quorum* duráveis** com limite de 3 entregas; mensagens inválidas ou que esgotaram as tentativas vão para
+  `batch.requests.dlq` ou `batch.results.dlq`.
+- **Worker:** separa falhas permanentes (mensagem malformada, texto recusado: vai direto para a DLQ) de temporárias
+  (inferência lenta ou fora: até 5 tentativas com backoff de 0,5 s a 8 s). Só confirma a mensagem de entrada depois
+  que o broker confirma o resultado publicado.
+- **Reconexão:** `orders` e `worker` reconectam sozinhos ao RabbitMQ.
 
-| Rota (via gateway) | O que faz |
+### Coordenação: eleição de líder com lock e *lease*
+
+A cada 10 s, o `orders` recalcula os totais por hora e por rótulo (`GET /stats`). As duas réplicas rodam o mesmo
+laço, mas só a que detém o lock executa a tarefa.
+
+| Etapa | Como |
 |---|---|
-| `POST /batches` | grava o lote e responde `202 Accepted` com `batch_id` e cabeçalho `Location`; 1 a 1000 itens, textos de 1 a 5000 caracteres |
-| `GET /batches/{batch_id}` | status (`accepted`, `processing`, `completed`), total, concluídos e as predições |
+| Adquirir | script Lua atômico no Redis: `SET lock:aggregator <token> NX PX 15000` e, se conseguiu, gera o *fencing token* |
+| Renovar | a cada 5 s, estende a *lease* só se a chave ainda guarda o próprio token |
+| Margem local | a réplica só se considera líder até 1 s antes de a *lease* vencer, pelo próprio relógio |
+| Soltar | ao desligar, apaga a chave se ainda for sua: a outra réplica assume na hora |
+| Líder que caiu | sem renovação, a chave expira em até 15 s e outra réplica assume |
+| *Fencing token* | número que só cresce (`max(último + 1, relógio do Redis em µs)`), mesmo se o Redis reiniciar vazio |
+| Conferência no banco | a escrita só acontece se o token for maior ou igual ao maior já visto: um líder antigo que perdeu a *lease* sem perceber não sobrescreve o trabalho do sucessor |
+| Redis fora do ar | ninguém consegue provar que é líder e a tarefa pausa (melhor atrasar do que executar em dobro) |
 
-**Outbox transacional.** O `POST` só grava no banco, numa transação. Uma tarefa em segundo plano publica os itens
-ainda não publicados e marca cada um só depois da confirmação do broker (*publisher confirms*). Com o RabbitMQ fora,
-os lotes continuam sendo aceitos e esperam no banco. Com várias réplicas, `FOR UPDATE SKIP LOCKED` impede que duas
-publiquem os mesmos itens.
+A prova de que só uma réplica executa está nos logs (`is now the leader`, `aggregation run by <pod>`), na métrica
+`orders_leader_active` (soma 1 entre as réplicas) e na tabela `aggregation_runs`, que registra quem executou, com
+qual token e quando.
 
-**Semântica de entrega: *at-least-once*.** Uma queda entre publicar e marcar pode republicar um item. O consumidor de
-resultados é idempotente: a chave primária `(batch_id, item_id)` faz `INSERT ... ON CONFLICT DO NOTHING` ignorar a
-repetição.
+### TLS na entrada
 
-**Filas** (*quorum queues* duráveis, limite de 3 entregas):
+O Traefik termina o TLS com um certificado para `localhost` e `127.0.0.1` emitido por uma CA local, criada pelo
+`make tls`. As chaves ficam em `.certs/`, fora do Git, e chegam ao cluster como Secret. Por HTTP, toda requisição
+recebe `301` para HTTPS. Dentro do cluster o tráfego segue em HTTP até o gateway.
 
-| Fila | De → para | Mensagens ruins vão para |
-|---|---|---|
-| `batch.requests` | orders → worker | `batch.requests.dlq` |
-| `batch.results` | worker → orders | `batch.results.dlq` |
+### Observabilidade
 
-**Worker: falhas permanentes e temporárias.**
+A kube-prometheus-stack coleta as métricas de cada réplica de todos os serviços e do RabbitMQ. O Grafana traz os
+painéis do Kubernetes, e a [seção 10](#10-observabilidade) lista consultas PromQL para tráfego, erros, latência,
+cache, escala, circuit breaker, liderança e filas.
 
-| Situação | O que o worker faz |
+## 5. Resultados
+
+| Teste | Resultado |
 |---|---|
-| mensagem malformada | rejeita sem nova tentativa → DLQ |
-| a inferência recusa o texto (4xx) | rejeita sem nova tentativa → DLQ (tentar de novo não adianta) |
-| inferência lenta ou fora (timeout de 2 s, conexão recusada, 5xx) | até 5 tentativas com backoff exponencial e *jitter* (0,5 s, 1 s, 2 s, 4 s, limite 8 s); se esgotar, devolve à fila; após 3 entregas, DLQ |
-| sucesso | publica o resultado, espera a confirmação do broker e só então confirma (*ack*) a mensagem de entrada |
+| Carga pelo gateway no Kubernetes (16 clientes, 150 s) | 31.560 requisições, 0 erros, 210 req/s; latência p50 52 ms, p95 234 ms |
+| Escala automática (HPA) sob essa carga | gateway de 2 para 6 réplicas, inferência de 2 para 8 |
+| Lote de 500 itens com um worker derrubado no meio | `completed 500/500`, nenhuma mensagem perdida |
+| Mesma mensagem entregue 3 vezes | 1 registro no banco |
+| RabbitMQ parado | lotes aceitos e guardados; processados quando ele voltou |
+| Redis parado | a inferência segue respondendo, só sem cache |
+| Inferência parada durante um lote | workers repetem com espera crescente; o lote completa quando ela volta |
+| Inferência parada, predições pelo gateway | `502` nas primeiras (cerca de 0,4 s, com retry); com o circuito aberto, `503` em cerca de 10 ms; volta sozinho 10 s depois |
+| Um pod da inferência apagado sob carga | 969 requisições, 0 erros |
+| Duas réplicas do `orders` disputando a agregação | só a líder executa; 10 execuções em 3 mandatos, 0 sobreposições |
+| Líder desligada normalmente / morta com `kill -9` | a outra assume na hora / em cerca de 14 s |
+| Redis parado e depois reiniciado vazio | ninguém executa a agregação enquanto ele está fora; ao voltar, o *fencing token* continua crescendo |
+| HTTPS na entrada | HTTP responde `301`; certificado verificado pela CA local (TLS 1.3, HTTP/2); 2.544 requisições por HTTPS, 0 erros |
+| Prometheus sob carga (166 req/s) | 9 alvos da aplicação ativos; acerto de cache de 87 %; p95 de 249 ms no gateway e 61 ms no modelo; `sum(orders_leader_active)` = 1 |
+| Testes automatizados e auditoria de dependências | 71 testes passando; nenhuma vulnerabilidade conhecida |
 
-Se o worker cair entre publicar o resultado e confirmar a entrada, a mensagem volta para a fila e é processada de
-novo (agora um acerto de cache); o `orders` ignora o resultado repetido.
+Sob carga, o gateway virou o gargalo: 6 réplicas no limite de CPU enquanto a inferência sobrava, porque muitas
+respostas vinham do cache. Validar o token e o limite de requisições custa mais do que responder do cache; é o custo
+de centralizar a entrada.
 
-**Reconexão.** `orders` e `worker` reconectam sozinhos ao RabbitMQ, com espera crescente, e voltam a consumir.
+---
 
-**Readiness.** O banco é obrigatório para o `orders` (sem ele, `/readyz` responde `503`); o broker não é, graças ao
-outbox.
+# Parte 2: runbook
 
-Métricas: `orders_batches_created_total`, `orders_items_published_total`, `orders_results_total{outcome}`,
-`worker_messages_total{outcome}`, `worker_inference_attempts_total{result}`, `worker_inference_call_seconds`.
+## 6. Pré-requisitos
 
-## 12. Testes e auditoria
+| Ferramenta | Para quê |
+|---|---|
+| Docker com Compose v2 | contêineres e o ambiente de desenvolvimento |
+| GNU Make | todos os atalhos (`make help`) |
+| Python 3.12 | gerador de carga e testes |
+| [kind](https://kind.sigs.k8s.io/) v0.33.0, `kubectl` e `helm` 3 | o cluster Kubernetes local |
+| `openssl` | a CA local e o certificado do TLS |
 
-Cada serviço tem testes unitários que não precisam de Redis, Postgres nem RabbitMQ rodando:
+Use `127.0.0.1` em vez de `localhost` nos comandos: as portas são publicadas só em IPv4, e `localhost` costuma
+resolver primeiro para IPv6, o que soma cerca de 200 ms a cada requisição.
+
+## 7. Docker Compose (desenvolvimento)
+
+| Comando | O que faz |
+|---|---|
+| `make up` | cria o `.env` a partir do `.env.example` (se ainda não existir), builda as imagens e sobe todos os serviços, esperando ficarem saudáveis |
+| `make ps` | mostra o estado dos contêineres |
+| `make logs s=<serviço>` | acompanha os logs de um serviço (sem `s`, de todos) |
+| `make down` | para os contêineres, mantendo os dados |
+| `make clean` | para os contêineres e apaga os volumes (dados do banco) |
+
+No Compose a API fica em `http://127.0.0.1:8080` (sem TLS) e o painel do RabbitMQ em `http://127.0.0.1:15672`,
+com o usuário e a senha do `.env`. Os demais serviços só existem na rede interna.
+
+Roteiro rápido:
 
 ```sh
-make test    # testes de todos os serviços (cria uma .venv em cada services/<serviço>)
-make audit   # procura vulnerabilidades conhecidas (CVEs) nas dependências, com pip-audit
+make up
+
+# carrega as credenciais do .env no terminal
+set -a; . ./.env; set +a
+
+# sem token: 401
+curl -s -w ' %{http_code}\n' 127.0.0.1:8080/predict -H 'Content-Type: application/json' -d '{"text": "oi"}'
+
+# obtém um token
+TOKEN=$(curl -s 127.0.0.1:8080/token -d grant_type=client_credentials \
+        -d client_id="$GATEWAY_CLIENT_ID" --data-urlencode client_secret="$GATEWAY_CLIENT_SECRET" \
+        | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+
+# predição; repetida, vem do cache ("cached": true)
+curl -s 127.0.0.1:8080/predict -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -d '{"text": "o pedido chegou rápido"}'
+
+# lote (202) e a consulta do resultado
+curl -s 127.0.0.1:8080/batches -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -d '{"items": [{"text": "chegou rápido"}, {"text": "veio quebrado"}, {"text": "ok"}]}'
+curl -s 127.0.0.1:8080/batches/<batch_id> -H "Authorization: Bearer $TOKEN"
+
+# totais por hora e qual réplica do orders os calculou
+curl -s 127.0.0.1:8080/stats -H "Authorization: Bearer $TOKEN"
 ```
+
+O contrato da API, com todas as rotas e formatos, fica em `http://127.0.0.1:8080/docs`.
+
+## 8. Kubernetes (demonstração)
+
+### Subir tudo
+
+| Passo | Comando | O que faz |
+|---|---|---|
+| 1 | `make cluster` | cria o cluster kind (um nó, portas 80 e 443 ligadas à máquina), gera a CA local e o certificado (`make tls`), instala a Gateway API, o Traefik com HTTPS e o redirecionamento de HTTP, e o metrics-server |
+| 2 | `make k8s-up` | cria os Secrets a partir do `.env`, builda as imagens, carrega no kind, aplica os manifestos de `k8s/app` e espera cada serviço ficar pronto |
+| 3 | `make monitoring` | instala Prometheus, Grafana, kube-state-metrics e node-exporter, e configura a coleta da aplicação |
+| 4 | `make k8s-status` | lista pods, services, rotas, HPA e volumes da aplicação |
+
+Todos os comandos do Makefile usam `--context kind-sdcn`, para nunca agir sobre outro cluster do kubeconfig. O
+`make context` aponta o `kubectl` e o k9s para o cluster, no namespace `ml-platform`.
+
+### Usar a API
+
+A API fica em `https://127.0.0.1`. O `--cacert .certs/ca.crt` faz o `curl` verificar o certificado pela CA local,
+sem desligar a verificação com `-k`.
+
+```sh
+set -a; . ./.env; set +a
+TOKEN=$(curl -s --cacert .certs/ca.crt https://127.0.0.1/token -d grant_type=client_credentials \
+        -d client_id="$GATEWAY_CLIENT_ID" --data-urlencode client_secret="$GATEWAY_CLIENT_SECRET" \
+        | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+
+# sem token: 401; com token: 200
+curl -s --cacert .certs/ca.crt -o /dev/null -w '%{http_code}\n' https://127.0.0.1/predict \
+     -H 'Content-Type: application/json' -d '{"text": "oi"}'
+curl -s --cacert .certs/ca.crt https://127.0.0.1/predict -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -d '{"text": "o pedido chegou rápido"}'
+
+# lote, consulta e estatísticas
+curl -s --cacert .certs/ca.crt https://127.0.0.1/batches -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -d '{"items": [{"text": "chegou rápido"}, {"text": "veio quebrado"}]}'
+curl -s --cacert .certs/ca.crt https://127.0.0.1/batches/<batch_id> -H "Authorization: Bearer $TOKEN"
+curl -s --cacert .certs/ca.crt https://127.0.0.1/stats -H "Authorization: Bearer $TOKEN"
+
+# HTTP redireciona para HTTPS
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://127.0.0.1/predict
+```
+
+O token vale 15 minutos; depois disso, repita a linha do `TOKEN`.
+
+### Ver o HPA escalar
+
+Em um terminal, gere carga por 3 minutos; em outro, acompanhe as réplicas:
+
+```sh
+python3 tools/loadgen.py --url https://127.0.0.1/predict --token "$TOKEN" --cacert .certs/ca.crt \
+        --concurrency 16 --duration 180
+kubectl --context kind-sdcn -n ml-platform get hpa -w
+```
+
+O gerador imprime ao final o total de requisições, os erros, a vazão e as latências p50, p95 e p99. A opção
+`--unique` controla quantos textos diferentes são enviados: menos textos, mais acertos de cache.
+
+### Desmontar
+
+| Comando | O que faz |
+|---|---|
+| `make k8s-down` | remove a aplicação e mantém o cluster |
+| `make cluster-delete` | apaga o cluster inteiro |
+
+## 9. Cenários de falha
+
+Os comandos abaixo usam o Kubernetes. Defina antes um atalho para o `kubectl`:
+
+```sh
+K="kubectl --context kind-sdcn -n ml-platform"
+```
+
+| Cenário | Comandos | O que observar |
+|---|---|---|
+| Pod da inferência some sob carga | com o `loadgen.py` rodando: `$K delete $($K get pods -l app=inference -o name \| head -1)` | o gerador termina com 0 erros; o Deployment recria o pod |
+| Inferência inteira fora (circuit breaker) | `$K scale deploy/inference --replicas=0`, repetir a predição algumas vezes, depois `$K scale deploy/inference --replicas=2` | primeiro `502` (após o retry), depois `503` em cerca de 10 ms; 10 s depois de a inferência voltar, `200`. Logs: `$K logs -l app=gateway --tail=-1 \| grep circuit` |
+| Líder do `orders` cai | descobrir a líder: `$K logs -l app=orders --since=1m --tail=-1 --prefix \| grep "aggregation run" \| tail -1`; apagar o pod dela: `$K delete pod <pod>` | a outra réplica registra `is now the leader` com um *fencing token* maior |
+| Redis fora | `$K scale deploy/cache --replicas=0`, fazer predições, depois `$K scale deploy/cache --replicas=1` | predições continuam (`"cached": false`); a agregação do `orders` pausa e volta sozinha |
+| RabbitMQ fora | `$K scale statefulset/broker --replicas=0`, criar um lote, depois `$K scale statefulset/broker --replicas=1` | o lote é aceito (`202`) e fica `accepted`; com o broker de volta, é processado até `completed` |
+
+No Compose, os mesmos cenários usam `docker compose stop <serviço>` e `docker compose start <serviço>`. A trilha de
+execuções da agregação pode ser consultada no banco:
+
+```sh
+docker compose exec orders-db psql -U orders -d orders -c \
+  "SELECT run_by, fence, count(*), min(started_at), max(finished_at) FROM aggregation_runs GROUP BY 1, 2 ORDER BY 4;"
+```
+
+## 10. Observabilidade
+
+| Comando | O que faz |
+|---|---|
+| `make prometheus` | abre o Prometheus em `http://127.0.0.1:9090` (*port-forward*; deixe o terminal aberto) |
+| `make grafana` | abre o Grafana em `http://127.0.0.1:3000`, com `GRAFANA_ADMIN_USER` e `GRAFANA_ADMIN_PASSWORD` do `.env` |
+
+O Prometheus coleta cada réplica a cada 15 s e guarda 2 dias de dados. O que é coletado da aplicação está em
+`k8s/monitoring/podmonitors.yaml`. Nenhum dos dois tem rota pública.
+
+As consultas abaixo podem ser coladas na aba *Graph* do Prometheus ou no *Explore* do Grafana.
+
+**Tráfego e erros**
+
+```promql
+# requisições por segundo, por rota e código de resposta
+sum by (route, status) (rate(gateway_requests_total[2m]))
+
+# porcentagem de respostas 5xx nos últimos 5 minutos
+100 * (sum(rate(gateway_requests_total{status=~"5.."}[5m])) or vector(0))
+    / sum(rate(gateway_requests_total[5m]))
+
+# tokens recusados e clientes barrados pelo rate limit, por segundo
+sum(rate(gateway_auth_failures_total[5m]))
+sum by (scope) (rate(gateway_rate_limited_total[5m]))
+```
+
+**Latência**
+
+```promql
+# p95 de ponta a ponta, por rota, medido no gateway
+histogram_quantile(0.95, sum by (le, route) (rate(gateway_request_duration_seconds_bucket[5m])))
+
+# p95 só do modelo (predições calculadas, sem as que vêm do cache)
+histogram_quantile(0.95, sum by (le) (rate(prediction_latency_seconds_bucket[5m])))
+```
+
+**Cache**
+
+```promql
+# taxa de acerto do cache, em %
+100 * sum(rate(cache_lookups_total{result="hit"}[5m])) / sum(rate(cache_lookups_total[5m]))
+```
+
+**Escala e recursos**
+
+```promql
+# réplicas atuais e desejadas de cada HPA
+kube_horizontalpodautoscaler_status_current_replicas{namespace="ml-platform"}
+kube_horizontalpodautoscaler_status_desired_replicas{namespace="ml-platform"}
+
+# réplicas disponíveis por deployment
+kube_deployment_status_replicas_available{namespace="ml-platform"}
+
+# CPU usada por pod, em núcleos
+sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="ml-platform", container!=""}[2m]))
+
+# pods que reiniciaram na última hora
+sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace="ml-platform"}[1h])) > 0
+```
+
+**Resiliência e coordenação**
+
+```promql
+# estado do circuit breaker de cada réplica do gateway: 0 fechado, 1 meio-aberto, 2 aberto
+gateway_circuit_state
+
+# chamadas recusadas por circuito aberto, e retries
+sum by (upstream) (rate(gateway_circuit_rejections_total[5m]))
+sum by (upstream) (rate(gateway_retries_total[5m]))
+
+# quantas réplicas do orders são líderes (deve ser sempre 1) e qual é
+sum(orders_leader_active)
+orders_leader_active == 1
+
+# execuções da agregação por pod nos últimos 10 minutos
+sum by (pod, result) (increase(orders_aggregation_runs_total[10m]))
+```
+
+**Lotes e filas**
+
+```promql
+# mensagens esperando em cada fila, incluindo as DLQs
+rabbitmq_queue_messages_ready
+
+# itens tratados pelos workers e resultados gravados pelo orders, por desfecho
+sum by (outcome) (increase(worker_messages_total[5m]))
+sum by (outcome) (increase(orders_results_total[5m]))
+```
+
+`rate()` e `increase()` extrapolam as bordas da janela: um lote de 100 itens pode aparecer como 100 a 115. Para o
+total exato desde o início de cada pod, use o contador direto, como `sum by (outcome) (worker_messages_total)`.
+
+## 11. Testes e auditoria
+
+| Comando | O que faz |
+|---|---|
+| `make test` | roda os testes unitários de todos os serviços, cada um com a sua `.venv`. Não precisa de Redis, Postgres nem RabbitMQ: as dependências externas são simuladas (o lock é testado com `fakeredis`, que executa os mesmos scripts Lua do Redis) |
+| `make audit` | procura vulnerabilidades conhecidas (CVEs) nas dependências de todos os serviços, com `pip-audit` |
+
+## 12. Referência dos comandos
+
+| Comando | O que faz |
+|---|---|
+| `make help` | lista todos os comandos |
+| `make env` | cria o `.env` a partir do `.env.example`, sem sobrescrever um existente |
+| `make up` / `make down` / `make clean` | sobe, para, ou para e apaga os dados do Compose |
+| `make ps` / `make logs s=<serviço>` | estado e logs do Compose |
+| `make test` / `make audit` | testes e auditoria de dependências |
+| `make cluster` | cria o cluster com TLS, Traefik e metrics-server (pode ser repetido: só atualiza o que mudou) |
+| `make tls` | gera a CA local e o certificado em `.certs/` e cria o Secret do Traefik (já incluído no `make cluster`) |
+| `make cluster-status` | nós, pods de infraestrutura e o Gateway |
+| `make context` | aponta o `kubectl` e o k9s para o cluster |
+| `make k8s-secrets` | cria ou atualiza os Secrets a partir do `.env` (já incluído no `make k8s-up`) |
+| `make k8s-up` / `make k8s-down` / `make k8s-status` | aplica, remove ou mostra a aplicação no cluster |
+| `make monitoring` / `make prometheus` / `make grafana` | instala o monitoramento e abre o Prometheus ou o Grafana |
+| `make cluster-delete` | apaga o cluster |
+
+Versões fixadas no cluster:
+
+| Componente | Versão |
+|---|---|
+| Kubernetes (kindest/node, fixado por digest) | v1.36.4 |
+| Gateway API (CRDs) | v1.6.3 |
+| Traefik | chart 42.4.1 (v3.7.19) |
+| metrics-server | chart 3.14.0 (v0.9.0) |
+| kube-prometheus-stack | chart 96.2.1 (Prometheus Operator v0.95.2) |
 
 ## 13. Estrutura do repositório
 
 ```
-services/gateway/     entrada única: autenticação, rate limit, encaminhamento
-services/inference/   modelo e cache (parte do starter kit da disciplina, evoluído)
-services/orders/      lotes, banco próprio, outbox, consumidor de resultados
+services/gateway/     entrada única: autenticação, rate limit, resiliência, encaminhamento
+services/inference/   modelo e cache (starter kit da disciplina, evoluído)
+services/orders/      lotes, banco próprio, outbox, resultados e eleição de líder
 services/worker/      consumidor da fila de itens
-k8s/cluster/          configuração do cluster kind, do Traefik e do metrics-server
+k8s/cluster/          cluster kind, Traefik (HTTPS e redirecionamento), metrics-server e monitoramento
 k8s/app/              manifestos da aplicação (Kustomize), um diretório por serviço
-tools/loadgen.py      gerador de carga (starter kit, com opção de token)
-proposta/             proposta de arquitetura (Checkpoint 1)
+k8s/monitoring/       o que o Prometheus coleta da aplicação
+tools/loadgen.py      gerador de carga (starter kit, com opções de token e de CA)
+proposta/             proposta de arquitetura
 docker-compose.yml    ambiente de desenvolvimento
-Makefile              todos os comandos (make help)
+Makefile              todos os comandos
+.env.example          modelo das variáveis e segredos locais (o .env real fica fora do Git)
+.certs/               CA local e certificado do TLS (gerados por make tls; fora do Git)
 ```
+
+---
+
+## 14. Uso de IA
+
+Durante o desenvolvimento deste projeto, utilizei o Claude (Anthropic) como ferramenta de apoio para a correção de
+código e para a escrita de testes.

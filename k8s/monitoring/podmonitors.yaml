@@ -1,0 +1,55 @@
+# O que o Prometheus coleta da aplicação (namespace ml-platform), a cada 15 s.
+# PodMonitor: o Prometheus lê as métricas de cada pod diretamente (cada réplica é um alvo), sem
+# depender de um Service. Assim aparecem as métricas por réplica (ex.: qual pod é o líder).
+# Aplicado pelo `make monitoring`, depois do chart (os tipos PodMonitor vêm dele).
+
+# gateway: métricas numa porta separada (9000), que não tem rota pública.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: gateway
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [ml-platform]
+  selector:
+    matchLabels:
+      app: gateway
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+---
+# inference, orders e worker: /metrics/ na porta da aplicação (só acessível dentro do cluster).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: app-services
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [ml-platform]
+  selector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [inference, orders, worker]
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics/
+---
+# RabbitMQ: plugin rabbitmq_prometheus (já ativo na imagem), porta 15692. Mostra o tamanho das filas
+# e das DLQs. /metrics/per-object traz os números por fila (o /metrics padrão só traz totais).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: broker
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [ml-platform]
+  selector:
+    matchLabels:
+      app: broker
+  podMetricsEndpoints:
+    - port: prometheus
+      path: /metrics/per-object

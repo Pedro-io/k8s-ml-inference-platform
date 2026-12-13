@@ -34,6 +34,9 @@ spec:
               containerPort: 5672
             - name: management
               containerPort: 15672
+            # Métricas do plugin rabbitmq_prometheus (coletadas pelo Prometheus, sem rota pública).
+            - name: prometheus
+              containerPort: 15692
           env:
             - name: RABBITMQ_DEFAULT_USER
               valueFrom:

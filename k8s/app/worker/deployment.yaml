@@ -33,7 +33,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: worker
-          image: worker:0.1.0
+          image: worker:0.1.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
