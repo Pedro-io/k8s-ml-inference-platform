@@ -2,7 +2,7 @@
 
 - Authenticates every call (OAuth 2.0 client credentials -> JWT).
 - Routes explicit paths only: POST /predict -> inference;
-  POST /batches and GET /batches/{id} -> orders. Anything else is 404, so
+  POST /batches, GET /batches/{id} and GET /stats -> orders. Anything else is 404, so
   internal endpoints (such as the services' /metrics) are never exposed.
 - Validates request bodies at the edge, limits the rate per client, adds
   security headers and hides internal failures behind generic errors.
@@ -87,7 +87,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ML inference platform - public API",
-    version="0.2.0",
+    version="0.3.0",
     description="Entry point of the platform. Get a token at /token, then send it as "
     "'Authorization: Bearer <token>'.",
     lifespan=lifespan,
@@ -315,6 +315,28 @@ async def get_batch(batch_id: uuid.UUID, request: Request, claims: Claims) -> Re
     return await forward(
         "orders", app.state.orders, "GET", f"/batches/{batch_id}", request, idempotent=True
     )
+
+
+class HourTotals(BaseModel):
+    hour: str
+    totals: dict[str, int]
+
+
+class LastRun(BaseModel):
+    run_by: str
+    fencing_token: int
+    finished_at: str
+
+
+class Stats(BaseModel):
+    hours: list[HourTotals]
+    last_run: LastRun | None
+
+
+@app.get("/stats", tags=["batches"], responses={200: {"model": Stats}})
+async def stats(request: Request, claims: Claims) -> Response:
+    """Hourly totals per label, computed periodically by one orders replica."""
+    return await forward("orders", app.state.orders, "GET", "/stats", request, idempotent=True)
 
 
 # ---- health -----------------------------------------------------------------

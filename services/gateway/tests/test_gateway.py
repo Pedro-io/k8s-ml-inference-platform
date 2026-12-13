@@ -246,6 +246,14 @@ def test_open_circuit_answers_503_without_calling_the_service(gateway):
     assert gateway.post("/batches", json={"items": [{"text": "oi"}]}, headers=headers).status_code == 202
 
 
+def test_stats_are_forwarded_to_orders(gateway):
+    gateway.state["answer"] = lambda r: httpx.Response(200, json={"hours": [], "last_run": None})
+    response = gateway.get("/stats", headers=bearer(get_token(gateway)))
+    assert response.status_code == 200
+    assert gateway.calls[-1].url.path == "/stats"
+    assert gateway.get("/stats").status_code == 401
+
+
 def test_upstream_not_found_is_relayed(gateway):
     gateway.state["answer"] = lambda r: httpx.Response(404, json={"detail": "batch not found"})
     response = gateway.get(

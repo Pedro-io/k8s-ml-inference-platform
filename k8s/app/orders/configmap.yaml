@@ -9,5 +9,10 @@ data:
   ORDERS_DB_HOST: "orders-db"
   ORDERS_DB_NAME: "orders"
   BROKER_HOST: "broker"
+  # Banco 2 do Redis: lock com lease da tarefa de agregação (singleton entre as réplicas).
+  REDIS_URL: "redis://cache:6379/2"
+  LOCK_LEASE_SECONDS: "15"
+  LOCK_RENEW_SECONDS: "5"
+  AGGREGATION_INTERVAL_SECONDS: "10"
   MAX_ITEMS_PER_BATCH: "1000"
   LOG_LEVEL: "INFO"

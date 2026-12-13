@@ -51,9 +51,9 @@ O modelo é o *mock* determinístico do starter kit (o mesmo texto sempre gera a
 
 ![Arquitetura](proposta/arquitetura.png)
 
-O diagrama é o da proposta (Checkpoint 1). Tudo nele já está implementado, exceto três itens dos próximos passos
-([seção 7](#7-situação-e-próximos-passos)): o TLS no Traefik, o lock com *lease* do `orders` e a faixa de
-observabilidade (Prometheus, Grafana e Jaeger; hoje cada serviço já expõe as suas métricas em `/metrics`).
+O diagrama é o da proposta (Checkpoint 1). Tudo nele já está implementado, exceto dois itens dos próximos passos
+([seção 7](#7-situação-e-próximos-passos)): o TLS no Traefik e a faixa de observabilidade (Prometheus, Grafana e
+Jaeger; hoje cada serviço já expõe as suas métricas em `/metrics`).
 
 Quatro serviços, cada um com uma responsabilidade e os seus próprios dados:
 
@@ -61,7 +61,7 @@ Quatro serviços, cada um com uma responsabilidade e os seus próprios dados:
 |---|---|---|---|
 | `gateway` | Entrada única: autenticação (OAuth 2.0 + JWT), rate limit, validação, cabeçalhos de segurança | nenhum | 2 a 6 (HPA) |
 | `inference` | Serve o modelo; cache das predições | cache no Redis | 2 a 8 (HPA) |
-| `orders` | Recebe lotes, guarda o histórico, entrega os itens à fila e grava os resultados | `orders-db` (PostgreSQL), exclusivo | 2 |
+| `orders` | Recebe lotes, guarda o histórico, entrega os itens à fila e grava os resultados; agregação periódica executada por uma réplica só (lock com *lease*) | `orders-db` (PostgreSQL), exclusivo | 2 |
 | `worker` | Consome a fila, chama a inferência e devolve o resultado pela fila | nenhum (stateless) | 2 |
 
 Infraestrutura: RabbitMQ 4.1 (filas *quorum* e DLQs), PostgreSQL 17, Redis 7.4; no Kubernetes, Traefik
@@ -107,7 +107,7 @@ cliente → gateway → orders → [banco] → RabbitMQ → worker → inference
 | Unidade | O que o projeto exige | O que foi feito | Situação |
 |---|---|---|---|
 | U01 Comunicação | síncrono + assíncrono; contrato; idempotência; semântica de entrega; DLQ | REST com OpenAPI no gateway; RabbitMQ entre `orders` e workers; entrega *at-least-once* com consumidor idempotente (chave primária no banco); DLQ para mensagens inválidas e limite de 3 entregas | ✅ |
-| U02 Coordenação | lock, eleição de líder ou relógio lógico | réplicas do `orders` dividem o outbox com `FOR UPDATE SKIP LOCKED`; lock com *lease* no Redis para a tarefa periódica | ⏳ lock em desenvolvimento |
+| U02 Coordenação | lock, eleição de líder ou relógio lógico | réplicas do `orders` dividem o outbox com `FOR UPDATE SKIP LOCKED`; eleição de líder por lock com *lease* no Redis (renovação, *fencing token* conferido no banco) para a agregação periódica; prova por logs, métrica `orders_leader_active` e trilha de execuções sem sobreposição | ✅ |
 | U03 Dados e falhas | banco por serviço; cache justificado; réplicas e health checks; degradação | banco exclusivo do `orders`; cache com chave versionada, TTL de 1 h e consistência eventual; probes de liveness e readiness; sem Redis a inferência segue respondendo | ✅ |
 | U04 Nuvem | modelo de serviço, implantação e custo | análise no relatório final | ⏳ relatório |
 | U05 Contêineres e K8s | Dockerfile por serviço; Compose; manifestos; HPA | Dockerfiles sem root e com versão fixa; Compose com tudo; Deployment, Service, Gateway API, ConfigMap, Secret, probes, limits; StatefulSet para banco e broker; HPA demonstrado | ✅ (falta TLS) |
@@ -149,6 +149,11 @@ docker compose start broker     # o lote é publicado e processado sozinho
 docker compose stop inference   # repita o passo 4 algumas vezes
 docker compose start inference  # após 10 s, uma chamada de teste passa e o circuito fecha
 docker compose logs gateway | grep circuit
+
+# 8. coordenação: duas réplicas do orders, só a líder executa a agregação
+docker compose logs orders | grep -E "leader|aggregation run"
+curl -s 127.0.0.1:8080/stats -H "Authorization: Bearer $TOKEN"   # totais por hora e quem calculou
+docker kill -s KILL ml-inference-platform-orders-1               # se ela for a líder: a outra assume em até 15 s
 ```
 
 Painel do RabbitMQ (filas e DLQs): `http://127.0.0.1:15672`, com o usuário e a senha do `.env`.
@@ -167,8 +172,11 @@ Contrato da API: `http://127.0.0.1:8080/docs`.
 | Inferência parada durante um lote | workers repetem com espera crescente; o lote completa quando ela volta |
 | Inferência parada, predições pelo gateway | 502 nas primeiras (≈ 0,4 s, com retry); com o circuito aberto, 503 em ≈ 10 ms; volta sozinho 10 s depois |
 | Um pod da inferência apagado sob carga (Kubernetes) | 969 requisições, **0 erros** |
+| Duas réplicas do `orders` disputando a agregação | só a líder executa; trilha de 10 execuções em 3 mandatos, **0 sobreposições** |
+| Líder desligada normalmente / morta com `kill -9` | a outra assume na hora / em ≈ 14 s (expiração da *lease*) |
+| Redis parado e depois reiniciado vazio | ninguém executa enquanto ele está fora; ao voltar, o novo *fencing token* continua maior |
 | Reconstrução do zero (`git clone` + `make up`, sem cache) | 8 contêineres saudáveis em 27 s |
-| Testes automatizados e auditoria de dependências | 60 testes passando; nenhuma vulnerabilidade conhecida |
+| Testes automatizados e auditoria de dependências | 70 testes passando; nenhuma vulnerabilidade conhecida |
 
 Observação: sob carga, o **gateway virou o gargalo** (6 réplicas no limite de CPU, enquanto a inferência sobrava,
 porque muitas respostas vinham do cache). Validar o token e o limite de requisições custa mais do que responder do
@@ -183,10 +191,10 @@ cache: é o custo de centralizar a entrada.
 | Entrega final | em andamento |
 
 Até a entrega final:
-1. **Coordenação:** lock com *lease* para a tarefa periódica do `orders` (o circuit breaker já está pronto).
-2. **Observabilidade:** Prometheus, dashboard no Grafana, traces distribuídos (OpenTelemetry + Jaeger) e logs
+1. **Observabilidade:** Prometheus, dashboard no Grafana, traces distribuídos (OpenTelemetry + Jaeger) e logs
    estruturados com o identificador do trace.
-3. **Kubernetes:** TLS na entrada.
+2. **Kubernetes:** TLS na entrada.
+3. **Bônus:** CI/CD no GitHub Actions e teste de caos automatizado.
 4. **Relatório e seminário:** análise de nuvem e custo, roteiro da demonstração e declaração do uso de IA.
 
 ---
@@ -249,7 +257,7 @@ kubectl --context kind-sdcn -n ml-platform get hpa -w
 | Traefik (chart 42.4.1) | v3.7.19 | controlador de entrada em `127.0.0.1:80` |
 | metrics-server (chart 3.14.0) | v0.9.0 | métricas de CPU e memória para o HPA |
 
-- A única rota pública leva ao gateway, e só nos caminhos do contrato (`/token`, `/predict`, `/batches`, `/docs`,
+- A única rota pública leva ao gateway, e só nos caminhos do contrato (`/token`, `/predict`, `/batches`, `/stats`, `/docs`,
   `/openapi.json`); qualquer outro caminho responde `404`.
 - Senhas, a chave dos JWT e as credenciais do cliente chegam ao cluster como Secrets criados por `make k8s-secrets`
   a partir do `.env`; nenhum manifesto versionado contém senha.
@@ -261,7 +269,7 @@ kubectl --context kind-sdcn -n ml-platform get hpa -w
 | Proteção | Como |
 |---|---|
 | Autenticação | OAuth 2.0 *client credentials*: `POST /token` (formulário `grant_type`, `client_id`, `client_secret`) devolve um JWT HS256 de 15 min com `iss`, `aud` e `exp`. Toda rota protegida confere assinatura, validade, emissor e público; `alg: none` e outros algoritmos são recusados. Sem token válido: `401` |
-| Rotas explícitas | só `POST /predict`, `POST /batches` e `GET /batches/{id}` são encaminhadas; nada de proxy genérico |
+| Rotas explícitas | só `POST /predict`, `POST /batches`, `GET /batches/{id}` e `GET /stats` são encaminhadas; nada de proxy genérico |
 | Validação na borda | o corpo é validado com os mesmos limites dos serviços; corpo acima de 6 MB: `413` |
 | Rate limit | janela fixa de 1 minuto por cliente, contada no Redis (compartilhada entre réplicas); `/token` limitado a 30 por minuto por `client_id`; excesso: `429` com `Retry-After`. Sem Redis, libera (*fail open*) |
 | Erros internos | falha ou erro 5xx de um serviço interno vira `504`, `502` ou `503` genérico, sem detalhe interno |
@@ -296,6 +304,7 @@ Métrica: `cache_lookups_total{result="hit|miss|error|skipped"}`.
 |---|---|
 | `POST /batches` | grava o lote e responde `202 Accepted` com `batch_id` e cabeçalho `Location`; 1 a 1000 itens, textos de 1 a 5000 caracteres |
 | `GET /batches/{batch_id}` | status (`accepted`, `processing`, `completed`), total, concluídos e as predições |
+| `GET /stats` | totais por hora e por rótulo nas últimas 24 h, e qual réplica os calculou por último (com o *fencing token*) |
 
 **Outbox transacional.** O `POST` só grava no banco, numa transação. Uma tarefa em segundo plano publica os itens
 ainda não publicados e marca cada um só depois da confirmação do broker (*publisher confirms*). Com o RabbitMQ fora,
@@ -330,12 +339,41 @@ novo (agora um acerto de cache); o `orders` ignora o resultado repetido.
 **Readiness.** O banco é obrigatório para o `orders` (sem ele, `/readyz` responde `503`); o broker não é, graças ao
 outbox.
 
+**Agregação periódica: uma réplica só (eleição de líder por lock com *lease*).** A cada 10 s, os totais por hora e
+por rótulo são recalculados na tabela `label_stats`. As duas réplicas do `orders` rodam o mesmo laço, mas só a que
+tem o lock executa:
+
+| Etapa | Como |
+|---|---|
+| Adquirir | script Lua atômico: `SET lock:aggregator <token> NX PX 15000` e, se conseguiu, gera o *fencing token* |
+| Renovar | a cada 5 s, estende a *lease* só se a chave ainda guarda o seu token (compara e estende no mesmo script) |
+| Margem local | a réplica só se considera líder até `renovado_em + 15 s − 1 s` no próprio relógio, mesmo se a renovação travar |
+| Soltar | ao desligar (`SIGTERM`), apaga a chave se ainda for sua: a outra réplica assume na hora |
+| Líder que caiu | sem renovação, a chave expira em até 15 s e outra réplica assume |
+| *Fencing token* | `max(último + 1, relógio do Redis em µs)`: só cresce, mesmo se o Redis reiniciar vazio (ele não grava em disco) |
+| Conferência no banco | a escrita só acontece se o token for ≥ ao maior já visto (`aggregator_fence`, na mesma transação): um líder antigo que acordou depois de perder a *lease* não sobrescreve o trabalho do sucessor |
+| Redis fora do ar | ninguém consegue provar que é líder: a agregação pausa (melhor atrasar do que executar em dobro); a API continua normal |
+
+O Redis usa `maxmemory-policy volatile-lru`: sob pressão de memória, só chaves com prazo de validade são descartadas,
+nunca o contador do *fencing token*.
+
+Prova de que só uma réplica executa: logs (`is now the leader`, `aggregation run by <pod>`), a métrica
+`orders_leader_active` (soma 1 entre as réplicas) e a trilha `aggregation_runs` (quem, com qual token, quando):
+
+```sh
+docker compose exec orders-db psql -U orders -d orders -c \
+  "SELECT run_by, fence, count(*), min(started_at), max(finished_at) FROM aggregation_runs GROUP BY 1, 2 ORDER BY 4;"
+```
+
 Métricas: `orders_batches_created_total`, `orders_items_published_total`, `orders_results_total{outcome}`,
-`worker_messages_total{outcome}`, `worker_inference_attempts_total{result}`, `worker_inference_call_seconds`.
+`orders_leader_active`, `orders_leader_fence`, `orders_leader_events_total{event}`,
+`orders_aggregation_runs_total{result}`, `worker_messages_total{outcome}`, `worker_inference_attempts_total{result}`,
+`worker_inference_call_seconds`.
 
 ## 12. Testes e auditoria
 
-Cada serviço tem testes unitários que não precisam de Redis, Postgres nem RabbitMQ rodando:
+Cada serviço tem testes unitários que não precisam de Redis, Postgres nem RabbitMQ rodando (o lock é testado com
+`fakeredis`, que executa os mesmos scripts Lua):
 
 ```sh
 make test    # testes de todos os serviços (cria uma .venv em cada services/<serviço>)

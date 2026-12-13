@@ -8,7 +8,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY settings.py db.py broker.py tasks.py main.py schema.sql ./
+COPY settings.py db.py broker.py leader.py tasks.py main.py schema.sql ./
 
 # Never run as root.
 RUN useradd --uid 10001 --no-create-home app

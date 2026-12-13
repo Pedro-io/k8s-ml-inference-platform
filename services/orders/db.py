@@ -179,3 +179,92 @@ async def store_result(pool: AsyncConnectionPool, result: dict) -> bool:
         except errors.ForeignKeyViolation as error:
             raise UnknownItem from error
     return cur.rowcount == 1
+
+
+# ---- aggregation singleton (run only by the leader, see leader.py) ----------
+
+async def aggregate_label_stats(
+    pool: AsyncConnectionPool, fence: int, run_by: str, window_hours: int
+) -> int | None:
+    """Recompute hourly totals per label for the last `window_hours` hours.
+
+    Fencing first: the token is compared with the highest one already used,
+    in the same transaction as the writes. The row stays locked until commit,
+    so two would-be leaders are also serialized here. Returns the number of
+    predictions counted, or None if the token is stale (nothing written).
+    """
+    async with pool.connection() as conn, conn.transaction():
+        started = (await (await conn.execute("SELECT now()")).fetchone())[0]
+        accepted = await (
+            await conn.execute(
+                """
+                INSERT INTO aggregator_fence (id, fence) VALUES (1, %s)
+                ON CONFLICT (id) DO UPDATE SET fence = EXCLUDED.fence
+                WHERE aggregator_fence.fence <= EXCLUDED.fence
+                RETURNING fence
+                """,
+                (fence,),
+            )
+        ).fetchone()
+        if accepted is None:
+            return None  # a newer token already wrote: write nothing
+        await conn.execute(
+            """
+            INSERT INTO label_stats (hour, label, total, updated_at)
+            SELECT date_trunc('hour', created_at), label, count(*), now()
+            FROM predictions
+            WHERE created_at >= date_trunc('hour', now()) - make_interval(hours => %s)
+            GROUP BY 1, 2
+            ON CONFLICT (hour, label)
+            DO UPDATE SET total = EXCLUDED.total, updated_at = EXCLUDED.updated_at
+            """,
+            (window_hours,),
+        )
+        counted = (
+            await (
+                await conn.execute(
+                    """
+                    SELECT count(*) FROM predictions
+                    WHERE created_at >= date_trunc('hour', now()) - make_interval(hours => %s)
+                    """,
+                    (window_hours,),
+                )
+            ).fetchone()
+        )[0]
+        await conn.execute(
+            """
+            INSERT INTO aggregation_runs (fence, run_by, started_at, predictions)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (fence, run_by, started, counted),
+        )
+    return counted
+
+
+async def get_stats(pool: AsyncConnectionPool, window_hours: int) -> dict:
+    """Hourly totals per label and the last aggregation run (who and when)."""
+    async with pool.connection() as conn:
+        rows = await (
+            await conn.execute(
+                """
+                SELECT hour, label, total FROM label_stats
+                WHERE hour >= date_trunc('hour', now()) - make_interval(hours => %s)
+                ORDER BY hour, label
+                """,
+                (window_hours,),
+            )
+        ).fetchall()
+        last = await (
+            await conn.execute(
+                "SELECT run_by, fence, finished_at FROM aggregation_runs ORDER BY id DESC LIMIT 1"
+            )
+        ).fetchone()
+    hours: dict = {}
+    for hour, label, total in rows:
+        hours.setdefault(hour, {}).update({label: total})
+    return {
+        "hours": [{"hour": hour, "totals": totals} for hour, totals in hours.items()],
+        "last_run": (
+            {"run_by": last[0], "fencing_token": last[1], "finished_at": last[2]} if last else None
+        ),
+    }

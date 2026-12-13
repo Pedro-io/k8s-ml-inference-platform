@@ -15,6 +15,7 @@ spec:
         - path: { type: Exact, value: /token }
         - path: { type: Exact, value: /predict }
         - path: { type: PathPrefix, value: /batches }
+        - path: { type: Exact, value: /stats }
         - path: { type: Exact, value: /docs }
         - path: { type: Exact, value: /openapi.json }
       backendRefs:
