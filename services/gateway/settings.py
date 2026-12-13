@@ -9,8 +9,16 @@ import os
 # Internal services behind the gateway.
 INFERENCE_URL = os.getenv("INFERENCE_URL", "http://inference:8000")
 ORDERS_URL = os.getenv("ORDERS_URL", "http://orders:8000")
-# Never wait forever for an internal service.
-UPSTREAM_TIMEOUT_SECONDS = float(os.getenv("UPSTREAM_TIMEOUT_SECONDS", "5"))
+# Never wait forever for an internal service (per attempt).
+UPSTREAM_TIMEOUT_SECONDS = float(os.getenv("UPSTREAM_TIMEOUT_SECONDS", "2"))
+# Retries of idempotent calls after a transient failure (attempts include the first).
+UPSTREAM_MAX_ATTEMPTS = int(os.getenv("UPSTREAM_MAX_ATTEMPTS", "3"))
+RETRY_BASE_SECONDS = float(os.getenv("RETRY_BASE_SECONDS", "0.1"))
+RETRY_MAX_SECONDS = float(os.getenv("RETRY_MAX_SECONDS", "1"))
+# Circuit breaker per internal service: consecutive failures that open it, and
+# how long it stays open before letting one trial call through.
+BREAKER_FAILURE_THRESHOLD = int(os.getenv("BREAKER_FAILURE_THRESHOLD", "5"))
+BREAKER_RESET_SECONDS = float(os.getenv("BREAKER_RESET_SECONDS", "10"))
 # Largest request body accepted (a batch of 1000 texts of 5000 characters fits).
 MAX_BODY_BYTES = int(os.getenv("MAX_BODY_BYTES", str(6 * 1024 * 1024)))
 

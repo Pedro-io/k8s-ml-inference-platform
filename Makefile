@@ -13,7 +13,7 @@ KUBECTL             := kubectl --context kind-$(CLUSTER)
 HELM                := helm --kube-context kind-$(CLUSTER)
 
 # Imagens da aplicação (tag fixa; trocar a cada versão e recarregar no cluster).
-IMAGES    := gateway:0.1.0 inference:0.2.0 orders:0.1.1 worker:0.1.0
+IMAGES    := gateway:0.2.0 inference:0.2.0 orders:0.1.1 worker:0.1.0
 NAMESPACE := ml-platform
 SERVICES  := gateway inference orders worker
 

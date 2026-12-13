@@ -42,7 +42,7 @@ precisa:
 | Aceitar lotes grandes para processar depois | caminho assíncrono: lote → fila (RabbitMQ) → workers |
 | Escalar conforme a carga | réplicas + HPA (escala automática por CPU) no Kubernetes |
 | Guardar histórico e reaproveitar respostas | banco próprio do serviço de lotes + cache no Redis |
-| Continuar operando quando algo falha | réplicas, health checks, retry, outbox e degradação sem cache |
+| Continuar operando quando algo falha | réplicas, health checks, retry, circuit breaker, outbox e degradação sem cache |
 
 O modelo é o *mock* determinístico do starter kit (o mesmo texto sempre gera a mesma resposta). O foco do projeto
 é a engenharia de sistemas distribuídos em volta dele, não o modelo.
@@ -83,7 +83,8 @@ cliente → Traefik → gateway → inference ⇄ Redis
 
 1. O cliente troca `client_id` e `client_secret` por um token JWT em `POST /token`.
 2. Envia `POST /predict` com o token. Sem token válido, o gateway responde `401` e nada segue adiante.
-3. O gateway confere o token e o limite de requisições, valida o corpo e encaminha à inferência (com timeout).
+3. O gateway confere o token e o limite de requisições, valida o corpo e encaminha à inferência (com timeout,
+   circuit breaker e retry com backoff).
 4. A inferência procura a resposta no Redis. Se achar, responde na hora (`"cached": true`); se não, calcula e guarda.
 
 ### Caminho assíncrono: um lote
@@ -110,7 +111,7 @@ cliente → gateway → orders → [banco] → RabbitMQ → worker → inference
 | U03 Dados e falhas | banco por serviço; cache justificado; réplicas e health checks; degradação | banco exclusivo do `orders`; cache com chave versionada, TTL de 1 h e consistência eventual; probes de liveness e readiness; sem Redis a inferência segue respondendo | ✅ |
 | U04 Nuvem | modelo de serviço, implantação e custo | análise no relatório final | ⏳ relatório |
 | U05 Contêineres e K8s | Dockerfile por serviço; Compose; manifestos; HPA | Dockerfiles sem root e com versão fixa; Compose com tudo; Deployment, Service, Gateway API, ConfigMap, Secret, probes, limits; StatefulSet para banco e broker; HPA demonstrado | ✅ (falta TLS) |
-| U06 Microsserviços | 3+ serviços; gateway; resiliência; eventos | 4 serviços; gateway como entrada única; timeout e retry com backoff exponencial e *jitter*; processamento por eventos | ⏳ circuit breaker |
+| U06 Microsserviços | 3+ serviços; gateway; resiliência; eventos | 4 serviços; gateway como entrada única; timeout, circuit breaker por serviço e retry com backoff exponencial e *jitter* (só em chamadas idempotentes) no gateway e no worker; processamento por eventos | ✅ |
 | U07 Observabilidade e segurança | métricas, logs, traces; JWT; segredos fora do código | JWT no gateway; segredos em `.env` e Secrets, nunca no Git; `/metrics` em todos os serviços | ⏳ Prometheus, Grafana, traces |
 
 ## 5. Demonstração
@@ -142,6 +143,12 @@ curl -s 127.0.0.1:8080/batches/<batch_id> -H "Authorization: Bearer $TOKEN"
 # 6. tolerância a falha: com o RabbitMQ parado, um lote novo continua sendo aceito
 docker compose stop broker      # crie um lote: fica "accepted", guardado no banco
 docker compose start broker     # o lote é publicado e processado sozinho
+
+# 7. circuit breaker: com a inferência parada, as primeiras predições dão 502 (após retry);
+#    depois de 5 falhas seguidas o circuito abre e o gateway responde 503 na hora (~10 ms)
+docker compose stop inference   # repita o passo 4 algumas vezes
+docker compose start inference  # após 10 s, uma chamada de teste passa e o circuito fecha
+docker compose logs gateway | grep circuit
 ```
 
 Painel do RabbitMQ (filas e DLQs): `http://127.0.0.1:15672`, com o usuário e a senha do `.env`.
@@ -158,8 +165,10 @@ Contrato da API: `http://127.0.0.1:8080/docs`.
 | RabbitMQ parado | lotes aceitos e guardados; processados quando ele voltou |
 | Redis parado | inferência segue respondendo, só sem cache |
 | Inferência parada durante um lote | workers repetem com espera crescente; o lote completa quando ela volta |
+| Inferência parada, predições pelo gateway | 502 nas primeiras (≈ 0,4 s, com retry); com o circuito aberto, 503 em ≈ 10 ms; volta sozinho 10 s depois |
+| Um pod da inferência apagado sob carga (Kubernetes) | 969 requisições, **0 erros** |
 | Reconstrução do zero (`git clone` + `make up`, sem cache) | 8 contêineres saudáveis em 27 s |
-| Testes automatizados e auditoria de dependências | 44 testes passando; nenhuma vulnerabilidade conhecida |
+| Testes automatizados e auditoria de dependências | 60 testes passando; nenhuma vulnerabilidade conhecida |
 
 Observação: sob carga, o **gateway virou o gargalo** (6 réplicas no limite de CPU, enquanto a inferência sobrava,
 porque muitas respostas vinham do cache). Validar o token e o limite de requisições custa mais do que responder do
@@ -174,8 +183,7 @@ cache: é o custo de centralizar a entrada.
 | Entrega final | em andamento |
 
 Até a entrega final:
-1. **Resiliência e coordenação:** circuit breaker entre gateway e inferência; lock com *lease* para a tarefa
-   periódica do `orders`.
+1. **Coordenação:** lock com *lease* para a tarefa periódica do `orders` (o circuit breaker já está pronto).
 2. **Observabilidade:** Prometheus, dashboard no Grafana, traces distribuídos (OpenTelemetry + Jaeger) e logs
    estruturados com o identificador do trace.
 3. **Kubernetes:** TLS na entrada.
@@ -256,7 +264,10 @@ kubectl --context kind-sdcn -n ml-platform get hpa -w
 | Rotas explícitas | só `POST /predict`, `POST /batches` e `GET /batches/{id}` são encaminhadas; nada de proxy genérico |
 | Validação na borda | o corpo é validado com os mesmos limites dos serviços; corpo acima de 6 MB: `413` |
 | Rate limit | janela fixa de 1 minuto por cliente, contada no Redis (compartilhada entre réplicas); `/token` limitado a 30 por minuto por `client_id`; excesso: `429` com `Retry-After`. Sem Redis, libera (*fail open*) |
-| Erros internos | timeout de 5 s; falha ou erro 5xx de um serviço interno vira `504` ou `502` genérico, sem detalhe interno |
+| Erros internos | falha ou erro 5xx de um serviço interno vira `504`, `502` ou `503` genérico, sem detalhe interno |
+| Timeout | 2 s por tentativa: um serviço lento nunca prende o gateway |
+| Retry | só em chamadas idempotentes (`POST /predict`, `GET /batches/{id}`): até 3 tentativas com backoff exponencial e *jitter* (0,1 s, 0,2 s, limite 1 s), em conexão recusada ou caída e em 5xx. `POST /batches` nunca é repetido (poderia criar o lote duas vezes); timeout de leitura também não (o tempo já se esgotou e repetir só aumenta a carga) |
+| Circuit breaker | um por serviço interno, em memória em cada réplica: abre após 5 falhas seguidas e responde `503` com `Retry-After` sem chamar o serviço; após 10 s, deixa passar uma chamada de teste (meio-aberto) e fecha se ela der certo. Métricas `gateway_circuit_state`, `gateway_circuit_transitions_total` e `gateway_retries_total` |
 | Cabeçalhos | `Content-Security-Policy`, `X-Frame-Options: DENY`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `X-Request-ID`; sem cabeçalho `server` |
 | CORS | fechado (nenhuma origem de navegador autorizada) |
 | Métricas | porta separada (9000), sem rota pública |

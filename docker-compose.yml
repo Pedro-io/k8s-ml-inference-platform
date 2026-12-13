@@ -8,7 +8,7 @@ services:
   # Porta de entrada única: autentica (JWT), limita a taxa e encaminha para inference e orders.
   gateway:
     build: ./services/gateway
-    image: gateway:0.1.0
+    image: gateway:0.2.0
     environment:
       INFERENCE_URL: http://inference:8000
       ORDERS_URL: http://orders:8000
