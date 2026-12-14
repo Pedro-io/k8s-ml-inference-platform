@@ -1,0 +1,19 @@
+k8s/monitoring/grafana-dashboard.yaml
+  s_7e70a0b7dec37a::t_cd92ebc0468838 1-1205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ca77457328489e82b8d5c2d33e07ecf077b33970",
+  "prompts": {},
+  "sessions": {
+    "s_7e70a0b7dec37a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8ba90c5d-cee9-48b8-97fe-61ecdc275fe1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
