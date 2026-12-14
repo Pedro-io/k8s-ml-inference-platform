@@ -1,0 +1,33 @@
+.gitignore
+  s_7e70a0b7dec37a::t_a8bec9e6e9f4ef 17
+README.md
+  s_7e70a0b7dec37a::t_c8bd96a734b4ae 6-28,141,215-216,223-224,231,312,431-433,541,566-568
+docs/openapi/gateway.json
+  s_7e70a0b7dec37a::t_156cc5d27deae0 1-575
+docs/openapi/inference.json
+  s_7e70a0b7dec37a::t_1cb04622aa2119 1-189
+docs/openapi/orders.json
+  s_7e70a0b7dec37a::t_a4bef44745042b 1-402
+docs/relatorio/relatorio.tex
+  s_7e70a0b7dec37a::t_9901eead8e587a 1-432
+tools/demo.sh
+  s_7e70a0b7dec37a::t_45536b1b35f572 276,321
+Makefile
+  s_7e70a0b7dec37a::t_449646cc28afbc 11-12,25,155-159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "da751ff974c729b340b5cce2b53a03d40abed70d",
+  "prompts": {},
+  "sessions": {
+    "s_7e70a0b7dec37a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8ba90c5d-cee9-48b8-97fe-61ecdc275fe1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pedro-io <p.rodrigues2532@gmail.com>"
+    }
+  }
+}
