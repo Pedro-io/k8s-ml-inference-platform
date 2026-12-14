@@ -52,6 +52,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          # Ao encerrar (scale-down do HPA, rollout, pod apagado), espera 5 s antes do SIGTERM:
+          # tempo para o Traefik e o kube-proxy tirarem o pod do balanceamento, sem perder requisições.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           # Liveness: o processo está vivo? Se falhar, o Kubernetes reinicia o contêiner.
           livenessProbe:
             httpGet:

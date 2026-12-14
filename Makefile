@@ -8,6 +8,8 @@ GATEWAY_API_VERSION := v1.6.3
 TRAEFIK_CHART       := 42.4.1
 METRICS_CHART       := 3.14.0
 MONITORING_CHART    := 96.2.1
+# Imagem do TeX Live para compilar o relatório (fixada por digest).
+TEXLIVE             := texlive/texlive@sha256:a0785a4c5ec0cdf820a55948ff0280dcd1398797c2c2b8979833189f8c008625
 # CA local e certificado do TLS na entrada (gerados por make tls, nunca versionados).
 CERTS               := .certs
 # Todos os comandos abaixo miram SEMPRE o cluster kind, qualquer que seja o contexto ativo do kubectl.
@@ -20,7 +22,7 @@ IMAGES    := gateway:0.4.0 inference:0.2.1 orders:0.2.1 worker:0.1.1
 NAMESPACE := ml-platform
 SERVICES  := gateway inference orders worker
 
-.PHONY: help env up down clean ps logs test audit cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status monitoring grafana prometheus tls
+.PHONY: help env up down clean ps logs test audit cluster cluster-status cluster-delete context k8s-secrets k8s-up k8s-down k8s-status monitoring grafana prometheus tls demo report
 
 help: ## Lista os comandos disponíveis
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-15s %s\n", $$1, $$2}'
@@ -147,3 +149,11 @@ grafana: ## Abre o Grafana em http://127.0.0.1:3000 (usuário e senha do .env)
 
 prometheus: ## Abre o Prometheus em http://127.0.0.1:9090
 	$(KUBECTL) -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
+
+demo: ## Roda os 12 passos da demonstração no cluster (AUTO=1 sem pausas; STEPS="4 6" só alguns)
+	@AUTO="$(AUTO)" STEPS="$(STEPS)" LOAD_SECONDS="$(LOAD_SECONDS)" bash tools/demo.sh
+
+report: ## Compila o relatório (docs/relatorio/relatorio.tex -> docs/relatorio.pdf) com TeX Live em Docker
+	docker run --rm --network none --user "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR)/docs/relatorio:/w" -w /w \
+		$(TEXLIVE) latexmk -pdf -interaction=nonstopmode -halt-on-error -outdir=build relatorio.tex
+	cp docs/relatorio/build/relatorio.pdf docs/relatorio.pdf

@@ -1,0 +1,432 @@
+% Relatório técnico final do Projeto Integrador (SDCN, PUC Minas).
+% Compilar: make report (gera docs/relatorio.pdf com TeX Live em Docker).
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[brazil]{babel}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage[a4paper,top=2.3cm,bottom=2.3cm,left=2.2cm,right=2.2cm,headheight=14pt]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=1pt,topsep=3pt,parsep=0pt}
+\setlength{\parskip}{3pt}
+\setlength{\emergencystretch}{2em}
+\captionsetup{font=small,labelfont=bf}
+\renewcommand{\arraystretch}{1.15}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\itshape Sistemas Distribuídos e Computação em Nuvem}
+\fancyhead[R]{\small\itshape Ciência de Dados e Inteligência Artificial}
+\fancyfoot[L]{\small\thepage}
+\fancyfoot[R]{\small\textsc{Projeto Integrador: Relatório Técnico Final}}
+\renewcommand{\footrulewidth}{0.4pt}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\campo}[1]{\item \textbf{#1}}
+
+\begin{document}
+
+\thispagestyle{fancy}
+\begin{center}
+  {\large\bfseries PONTIFÍCIA UNIVERSIDADE CATÓLICA DE MINAS GERAIS}\\[2pt]
+  Instituto de Ciências Exatas e Informática\\[4pt]
+  \textbf{Ciência de Dados e Inteligência Artificial}\\
+  \textbf{Sistemas Distribuídos e Computação em Nuvem}\\
+  Prof. Ricardo Carlini Sperandio $\cdot$ 2º/2026
+\end{center}
+\vspace{-4pt}
+\noindent\rule{\linewidth}{0.4pt}\\[2pt]
+\textbf{Projeto Integrador: Relatório Técnico Final}\\[-6pt]
+\noindent\rule{\linewidth}{0.4pt}\\[4pt]
+\textbf{Grupo:} trabalho individual, alinhado com o professor\\
+\textbf{Repositório:} \href{https://github.com/Pedro-io/k8s-ml-inference-platform}{\code{github.com/Pedro-io/k8s-ml-inference-platform}} (\textit{tag} \code{entrega-final})\\
+\textbf{Integrante:} Pedro Henrique Rodrigues da Silva (793406)
+
+% ---------------------------------------------------------------------------
+\section{Resumo}
+
+A plataforma classifica o sentimento de avaliações de pedidos escritas em português (texto $\rightarrow$
+\textit{negative}, \textit{neutral} ou \textit{positive}) com o modelo \textit{mock} determinístico do
+\textit{starter kit}. Quatro serviços próprios em Python 3.12 e FastAPI (\code{gateway}, \code{inference},
+\code{orders} e \code{worker}) se apoiam em Redis, RabbitMQ e PostgreSQL. A predição síncrona passa por
+Traefik (TLS) e \code{gateway} (JWT); os lotes seguem pelo broker até o \code{worker} e voltam ao
+\code{orders}, único dono do banco. O sistema roda em Docker Compose (desenvolvimento) e em Kubernetes
+(kind), com HPA, Gateway API, Prometheus e Grafana. Sob carga de 16 clientes por 180 s, o sistema atendeu
+42.450 requisições sem nenhum erro (236 req/s em média, p95 de 181 ms no cliente). O HPA levou o
+\code{gateway} de 2 para 6 réplicas e a inferência de 2 para 8. Um pod da inferência derrubado no meio da
+carga foi substituído em 11,9 s, sem nenhuma requisição perdida.
+
+% ---------------------------------------------------------------------------
+\section{Arquitetura}
+
+A Figura~\ref{fig:arq} mostra a arquitetura implementada. A linha superior é o caminho síncrono: cliente,
+Traefik, \code{gateway}, inferência e cache. A linha do meio é o caminho assíncrono: o \code{orders}
+publica os itens no RabbitMQ, o \code{worker} chama a inferência e devolve cada resultado pela fila ao
+\code{orders}, que o grava no seu banco.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.94\linewidth]{figuras/arquitetura.png}
+  \caption{Arquitetura implementada. Azul: chamadas síncronas (REST); laranja: mensagens pelo broker;
+  cinza: dados e telemetria. Moldura tracejada: o cluster.}
+  \label{fig:arq}
+\end{figure}
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{2.3cm}p{3.6cm}L@{}}
+\toprule
+\textbf{Serviço} & \textbf{Tecnologia/versão} & \textbf{Papel e dados} \\
+\midrule
+API Gateway & Traefik v3.7 (Gateway API v1.6) + \code{gateway} (FastAPI, PyJWT 2.15) &
+Traefik termina o TLS e redireciona HTTP para HTTPS. O \code{gateway} é a única rota pública: emite e valida
+JWT, aplica \textit{rate limit} e cabeçalhos de segurança, e chama os serviços com \textit{timeout}, \textit{retry}
+e \textit{circuit breaker}. Sem dados próprios (contadores de \textit{rate limit} no Redis). \\
+Inferência & \code{inference} (FastAPI, modelo \textit{mock} 1.0.0) &
+Serve o modelo; \textit{cache-aside} no Redis; escala pelo HPA. Sem banco. \\
+API/Pedidos & \code{orders} (FastAPI, psycopg 3, aio-pika) &
+Recebe lotes, grava lote e itens (\textit{outbox}), publica no broker, consome resultados e executa a agregação
+periódica com eleição de líder. Dono exclusivo do \code{orders-db}. \\
+\textit{Worker} & \code{worker} (aio-pika, httpx) &
+Consome \code{batch.requests}, chama a inferência com \textit{retry} e devolve o resultado em
+\code{batch.results}. Sem estado. \\
+Broker & RabbitMQ 4.1 (\textit{quorum queues}) &
+\textit{Exchange} \code{batches}, filas de pedidos e resultados, DLX com uma DLQ por fila. \\
+Banco(s) e cache & PostgreSQL 17; Redis 7.4 &
+\code{orders-db}: lotes, itens, predições, estatísticas e trilha da agregação. Redis: cache de predições,
+\textit{rate limit} e \textit{lock} da agregação (bancos lógicos separados). \\
+Observabilidade & kube-prometheus-stack 96.2 (Prometheus, Grafana, kube-state-metrics) &
+Coleta \code{/metrics} de todos os serviços e do RabbitMQ (PodMonitors); \textit{dashboard} próprio da
+aplicação no Grafana. \\
+\bottomrule
+\end{tabularx}
+\caption{Serviços implementados.}
+\end{table}
+
+\textbf{Mudanças em relação à arquitetura de referência e à proposta.} (1) Na referência, o \textit{worker}
+grava direto no banco de histórico. Aqui ele devolve o resultado pelo broker e só o \code{orders} escreve no
+\code{orders-db}, para que nenhum serviço acesse o banco de outro. (2) O TLS termina no Traefik, que já faz
+roteamento e balanceamento, e o \code{gateway} concentra autenticação, \textit{rate limit} e resiliência.
+(3) A proposta previa OpenTelemetry, Jaeger e logs JSON com \code{trace\_id}. Por decisão de escopo, a
+observabilidade entregue é a de métricas (Seção~\ref{sec:obs}). (4) A agregação roda a cada 10 s, e não
+60 s, para que a troca de líder apareça em segundos na demonstração.
+
+% ---------------------------------------------------------------------------
+\section{Decisões e \textit{trade-offs} por unidade}
+
+\subsection{U01: Comunicação}
+\begin{itemize}
+\campo{Implementado:} REST/JSON com contrato OpenAPI gerado pelo FastAPI (\code{/docs} no \code{gateway}; cópias
+versionadas em \code{docs/openapi/}). Lotes: \code{POST /batches} responde \code{202} e o processamento segue
+pelo RabbitMQ. O \code{worker} usa \textit{prefetch} 10 e \textit{ack} manual, e confirma o pedido só depois de o
+broker confirmar o resultado (\textit{publisher confirm}). O \code{orders} grava com \code{INSERT \dots{} ON CONFLICT
+(batch\_id, item\_id) DO NOTHING}. Mensagens fora do contrato (Pydantic) são rejeitadas sem
+\textit{requeue} e vão para a DLQ, assim como as que excedem 3 entregas (\code{x-delivery-limit}).
+\campo{Alternativas consideradas:} gRPC; Kafka; publicar no broker logo após o \textit{commit}, sem \textit{outbox}.
+\campo{Escolha e justificativa:} REST, porque o contrato fica legível no navegador e a inferência é uma chamada
+curta. RabbitMQ, que tem fila de tarefas com \textit{ack}, DLX e limite de entregas nativos; o projeto não precisa
+reler eventos, que é o ponto forte do Kafka. \textit{Outbox} transacional (a tabela de itens com \code{published\_at}),
+lida com \code{FOR UPDATE SKIP LOCKED}: o lote e a intenção de publicar são gravados na mesma transação.
+\campo{Consequências:} a entrega é \textit{at-least-once}; com o consumidor idempotente, o efeito no histórico
+equivale a \textit{exactly-once}. Perde-se latência no lote (até 2 s de espera do \textit{relay}) e ganha-se a
+garantia de não perder itens se o broker estiver fora.
+\campo{Evidência:} passo 6 do \code{make demo}: o mesmo resultado publicado 3 vezes mantém 1 linha por item e a
+métrica \code{orders\_results\_total\{outcome="duplicate"\}} sobe 3; uma mensagem inválida leva
+\code{batch.requests.dlq} de 0 a 1. Três lotes de 500 itens com um \textit{worker} derrubado: 500/500 em
+cada, em 18 s (Figura~\ref{fig:lotes}).
+\end{itemize}
+
+\subsection{U02: Coordenação}
+\begin{itemize}
+\campo{Implementado:} eleição de líder entre as 2 réplicas do \code{orders} com \textit{lock} e \textit{lease} no Redis
+(\code{lock:aggregator}, \code{SET NX PX} em scripts Lua atômicos de aquisição, renovação e liberação). O
+\textit{lease} vale 15 s, a renovação ocorre a cada 5 s e há margem de segurança local de 1 s. Só a líder roda a
+agregação periódica de predições por rótulo e hora. Cada mandato recebe um \textit{fencing token} crescente
+($\max(\text{último}+1,\ \text{relógio do Redis em}\ \mu s)$), e o banco recusa escritas com token menor
+(\code{aggregator\_fence}).
+\campo{Alternativas consideradas:} objeto \code{Lease} do Kubernetes (etcd/Raft); algoritmo do valentão (Bully);
+relógio de Lamport; Redlock em vários Redis.
+\campo{Escolha e justificativa:} o Redis já existia no sistema e o padrão \code{SET NX PX} é simples de explicar e
+testar. O \textit{lease} cobre a queda da líder sem detector de falhas externo. O \textit{fencing token} trata o
+caso que o \textit{lease} sozinho não cobre: uma líder pausada (GC, rede) que volta depois de expirar e tenta
+escrever.
+\campo{Consequências:} o Redis vira ponto único da coordenação. Se ele cai, nenhuma réplica executa: a tarefa
+atrasa, mas não roda em dobro (escolha por segurança, não por disponibilidade). Como o Redis não tem
+persistência, o token usa o relógio do Redis para continuar crescendo após um reinício.
+\campo{Evidência:} \code{sum(orders\_leader\_active)} = 1 no \textit{dashboard}; logs com instância e token; trilha
+\code{aggregation\_runs} sem sobreposição (10 execuções em 3 mandatos). Líder apagada: a outra assume na
+hora; morta com \code{kill -9}: em cerca de 14 s (fim do \textit{lease}). Passo 7 do \code{make demo}.
+\end{itemize}
+
+\subsection{U03: Dados, replicação e falhas}
+\begin{itemize}
+\campo{Implementado:} banco por serviço (só o \code{orders} tem banco). Cache \textit{cache-aside} na inferência com
+chave \code{pred:\{versão do modelo\}:\{sha256(texto)\}} e TTL de 1 h. Réplicas: \code{gateway} 2 a 6,
+inferência 2 a 8, \code{orders} 2, \code{worker} 2. Cada serviço tem \textit{probes} de \textit{liveness}
+(\code{/healthz}) e \textit{readiness} (\code{/readyz}, que verifica as dependências obrigatórias) e
+\code{preStop} de 5 s no \code{gateway} e na inferência.
+\campo{Alternativas consideradas:} \textit{write-through}; invalidação explícita; cache local em memória por réplica.
+\campo{Escolha e justificativa:} o modelo é determinístico, então a mesma entrada na mesma versão sempre gera a
+mesma saída e o valor em cache nunca fica errado. A versão na chave invalida tudo ao trocar o modelo, e o TTL
+só limita a memória. O cache é tratado como opcional: com o Redis fora, a inferência calcula direto e tenta
+reconectar a cada 5 s. A política de memória \code{volatile-lru} só descarta chaves com TTL e protege o
+\textit{lock}.
+\campo{Consequências:} consistência forte por construção, sem custo de invalidação. Em troca, o Redis e o
+PostgreSQL rodam com uma instância cada no kind; a replicação deles fica para a nuvem (Seção~\ref{sec:custo}).
+\campo{Evidência:} passo 4 do \code{make demo} (\code{cached: false} e depois \code{true}); taxa de acerto de
+88,8\% na carga. Com o Redis em 0 réplicas, as predições continuam (\code{cached: false}). Com o RabbitMQ em 0,
+o lote é aceito e completa cerca de 10 s depois de o broker voltar.
+\end{itemize}
+
+\subsection{U05: Contêineres e orquestração}
+\begin{itemize}
+\campo{Implementado:} um Dockerfile por serviço (\code{python:3.12.12-slim}, tag fixa, usuário sem privilégio,
+sistema de arquivos somente leitura no Kubernetes) e Compose com tudo. Os manifestos em
+\code{k8s/app/} (Kustomize) têm, por serviço, Deployment ou StatefulSet, Service, ConfigMap, Secret, \textit{probes}
+e \textit{requests/limits}; o \code{gateway} é exposto por HTTPRoute (Gateway API). HPA por CPU (alvo de 60\% do
+\textit{request}) no \code{gateway} e na inferência, com janela de estabilização de 60 s na descida. Versões do
+cluster fixadas no \code{Makefile} (Kubernetes 1.36.4, \textit{charts} do Traefik, metrics-server e
+kube-prometheus-stack).
+\campo{Alternativas consideradas:} escala por métrica de aplicação (req/s via \textit{adapter}) ou pela fila
+(KEDA); Ingress em vez de Gateway API; Helm em vez de Kustomize.
+\campo{Escolha e justificativa:} CPU é a métrica nativa do HPA via metrics-server e reflete bem o custo do modelo
+e da validação do JWT. A Gateway API é a sucessora do Ingress e separa o \textit{listener} (cluster) da rota
+(aplicação). O Kustomize basta para um único ambiente sem \textit{templates}.
+\campo{Consequências:} a escala por CPU reage com atraso de cerca de 50 s (coleta de métricas e janela do HPA).
+Na carga, o \code{gateway} virou o gargalo antes da inferência, porque validar o token e o limite custa mais
+do que responder do cache.
+\campo{Evidência:} Figura~\ref{fig:carga} e Tabela~\ref{tab:resultados}; passos 2, 8 e 9 do \code{make demo}.
+\end{itemize}
+
+\subsection{U06: Microsserviços e resiliência}
+\begin{itemize}
+\campo{Implementado:} no \code{gateway}, \textit{timeout} de 2 s por chamada, \textit{retry} com \textit{backoff} exponencial e
+\textit{jitter} (até 3 tentativas, só em operações idempotentes: \code{/predict} e consultas) e um
+\textit{circuit breaker} por \textit{upstream}. O disjuntor abre após 5 falhas seguidas e responde \code{503} com
+\code{Retry-After} sem chamar o serviço; depois de 10 s, entra em meio-aberto e libera uma chamada de teste.
+No \code{worker}, \textit{retry} com \textit{backoff} de até 5 tentativas; depois disso, a mensagem volta à fila.
+\campo{Alternativas consideradas:} \textit{service mesh} (Istio/Linkerd) fazendo \textit{retry} e disjuntor fora do
+código; bibliotecas prontas (tenacity, pybreaker).
+\campo{Escolha e justificativa:} implementação própria e pequena (\code{resilience.py} no \code{gateway}, com 13 testes),
+para controlar a interação entre \textit{retry} e disjuntor (não repetir com o circuito aberto) e para não repetir
+a criação de lote, que não é idempotente.
+\campo{Consequências:} cada réplica do \code{gateway} tem seu próprio disjuntor em memória. Com 6 réplicas,
+foram precisas 11 chamadas com \code{502} até todas abrirem o circuito. Um estado compartilhado no Redis
+evitaria isso, ao custo de mais uma dependência no caminho crítico.
+\campo{Evidência:} com a inferência em 0 réplicas, 11 respostas \code{502} (0,07 a 0,28 s, após os
+\textit{retries}) e depois \code{503} em 7 a 14 ms. A primeira chamada após religar respondeu \code{200}. Os logs
+mostram \code{closed $\rightarrow$ open $\rightarrow$ half\_open $\rightarrow$ closed}. Passo 10 do \code{make demo}.
+\end{itemize}
+
+\subsection{U07: Segurança e governança}
+\begin{itemize}
+\campo{Implementado:} \code{POST /token} (OAuth2 \textit{client credentials}) emite JWT HS256 com emissor, audiência
+e validade de 15 min. Toda outra rota exige o token e devolve \code{401} sem ele. \textit{Rate limit} por cliente
+em janela fixa de 1 min no Redis, compartilhado entre as réplicas, com limite próprio para \code{/token}. TLS 1.3
+na entrada com CA local e redirecionamento \code{301}. Cabeçalhos HSTS, CSP, \code{X-Frame-Options: DENY} e
+\code{nosniff}; CORS fechado por padrão; erros genéricos ao cliente. Segredos só no \code{.env} (fora do Git) e
+em Secrets criados a partir dele (\code{make k8s-secrets}). Dependências fixadas e auditadas com
+\code{pip-audit}.
+\campo{Alternativas consideradas:} provedor de identidade externo (Keycloak); RS256 com par de chaves; segredos em
+Vault ou Sealed Secrets.
+\campo{Escolha e justificativa:} com um único emissor (o próprio \code{gateway}), HS256 é suficiente e simples de
+operar. O \textit{rate limit} aceita a requisição se o Redis cair (\textit{fail open}): ele protege capacidade, e
+recusar tudo transformaria a queda do Redis em queda total.
+\campo{Consequências:} o segredo do JWT precisa ser o mesmo em todas as réplicas e trocá-lo invalida os tokens
+ativos. Os Secrets do Kubernetes são só codificados em base64; em produção, usar um gerenciador de segredos.
+\campo{Evidência:} passos 3 e 12 do \code{make demo}; \code{make audit} sem vulnerabilidades conhecidas.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Nuvem e custo (U04)}\label{sec:custo}
+
+\textbf{Modelo de serviço e de implantação.} Nuvem pública na AWS, região São Paulo (\code{sa-east-1}), pela
+latência para usuários no Brasil e pela residência dos dados (LGPD). A aplicação iria para CaaS (Amazon EKS),
+porque os mesmos manifestos do kind valem lá, e os dados para PaaS gerenciado (RDS e ElastiCache), que já
+trazem réplica em outra zona, \textit{backup} e \textit{failover}. FaaS foi descartado: consumidores de fila e
+conexões longas com Redis e PostgreSQL não combinam com funções efêmeras e partida a frio. IaaS puro
+(Kubernetes em EC2 próprio) foi descartado pelo custo de operar o plano de controle. O RabbitMQ continuaria
+no cluster, com 3 réplicas: o Amazon MQ em cluster (3 $\times$ \code{mq.m7g.medium}) custaria US\$~476,91 por mês,
+contra US\$~98,11 de um nó a mais no EKS. O preço é operar o broker.
+
+\textbf{Premissas.} 1 milhão de predições por dia (11,6 req/s em média, pico de 10$\times$, cerca de 120 req/s);
+10 mil lotes por dia; respostas de 0,5 KB (15 GB/mês de saída para a internet); 730 h/mês; preços sob demanda
+da AWS Price List (arquivos oficiais de \code{sa-east-1} publicados entre 10 e 11/12/2026, consulta em
+13/12/2026). Capacidade a partir da medição: cerca de 100 req/s por vCPU de aplicação (340 req/s com
+3,5 vCPU no teste de carga). Quatro nós \code{t3.large} (8 vCPU) cobrem o pico com folga, distribuídos em 3 zonas,
+mais o RabbitMQ com 3 réplicas, o Prometheus e o Grafana.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{3.5cm}Lr@{}}
+\toprule
+\textbf{Componente} & \textbf{Serviço AWS e cálculo} & \textbf{US\$/mês} \\
+\midrule
+Plano de controle & EKS, 1 cluster $\times$ 0,10/h & 73,00 \\
+Nós do cluster & EC2 4 $\times$ \code{t3.large} $\times$ 0,1344/h & 392,45 \\
+Discos & EBS gp3, 170 GB (nós e Prometheus) $\times$ 0,152 & 25,84 \\
+\code{orders-db} & RDS PostgreSQL \code{db.t4g.small} Multi-AZ (0,137/h) + 20 GB gp3 Multi-AZ (0,438) & 108,77 \\
+Cache & ElastiCache Redis 2 $\times$ \code{cache.t4g.small} (primário e réplica) $\times$ 0,061/h & 89,06 \\
+Entrada (TLS) & ALB 0,034/h + 1 LCU médio $\times$ 0,011/h; certificado do ACM sem custo & 32,85 \\
+Saída dos nós privados & NAT Gateway 0,093/h + 20 GB processados $\times$ 0,093 & 69,75 \\
+Tráfego para a internet & 15 GB (1 GB gratuito, restante a 0,25/GB) & 3,50 \\
+\midrule
+\textbf{Total (OpEx)} & & \textbf{795,22} \\
+\bottomrule
+\end{tabularx}
+\caption{Estimativa de custo mensal na AWS (\code{sa-east-1}), preços sob demanda.}
+\label{tab:custo}
+\end{table}
+
+\textbf{CapEx e OpEx.} Na nuvem, o CapEx de infraestrutura é zero: não há compra de servidores, rede ou
+\textit{datacenter}, e todo o custo da Tabela~\ref{tab:custo} é OpEx, pago por uso. Uma implantação própria
+exigiria comprar ao menos três servidores (para tolerar a perda de um) antes do primeiro usuário, com
+depreciação, energia e operação. O compromisso de 1 ou 3 anos (\textit{Savings Plans}) reduz o custo do EC2 em
+troca de pagamento antecipado ou compromisso de uso, uma decisão próxima de CapEx.
+
+\textbf{Como o custo muda com a carga.} O custo fixo (EKS, ALB, NAT, RDS e ElastiCache) soma cerca de
+US\$~375 e não depende do volume. A parte variável cresce com os nós, que o HPA e o \textit{cluster autoscaler}
+ajustam. Com 10$\times$ a carga (10 milhões de predições/dia, pico de cerca de 1.200 req/s), a estimativa
+vai para cerca de US\$~1.371/mês: 8 nós (+392,45), RDS \code{db.t4g.medium} (+100,74), 150 GB de saída
+(+33,75), mais LCU e NAT (+48,86). Ou seja, 10$\times$ a carga custa cerca de 1,7$\times$, porque a parte fixa é
+diluída.
+
+% ---------------------------------------------------------------------------
+\section{Observabilidade e resultados}\label{sec:obs}
+
+O Prometheus coleta a cada 15 s o \code{/metrics} das réplicas de todos os serviços e o \textit{plugin} de
+métricas do RabbitMQ. O \textit{dashboard} da aplicação (\code{k8s/monitoring/grafana-dashboard.yaml},
+carregado pelo Grafana a partir de um ConfigMap) mostra taxa, erros, latência e réplicas, além de
+disjuntor, líder e filas. A Figura~\ref{fig:carga} foi capturada durante a carga de 180 s; a
+Figura~\ref{fig:lotes}, durante os lotes. A Tabela~\ref{tab:resultados} resume os números.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth,trim=0 1320 0 320,clip]{figuras/dashboard-carga.png}
+  \caption{\textit{Dashboard} durante a carga (16 clientes, 180 s). A vazão sobe à medida que o HPA adiciona
+  réplicas (de 2 para 6 no \code{gateway} e de 2 para 8 na inferência). O pico de latência no fim é a falha
+  induzida do teste do disjuntor (inferência desligada), feito logo depois da carga.}
+  \label{fig:carga}
+\end{figure}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\linewidth,trim=0 405 0 2140,clip]{figuras/dashboard-lotes.png}
+  \caption{Três lotes de 500 itens: a fila \code{batch.requests} chega a cerca de 430 mensagens e é esvaziada
+  pelos \textit{workers}; o \code{orders} grava os resultados (\code{stored}), sem duplicatas.}
+  \label{fig:lotes}
+\end{figure}
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{5.6cm}L@{}}
+\toprule
+\textbf{Medida} & \textbf{Resultado} \\
+\midrule
+Carga pelo \code{gateway} (16 clientes, 180 s) & 42.450 requisições, 0 erros; 235,8 req/s em média, cerca de 340 req/s no pico \\
+Latência no cliente & p50 46,8 ms; p95 181,4 ms; p99 263,7 ms \\
+Latência no servidor (Prometheus) & p95 de 177 ms no \code{gateway}; p95 de 69 ms no modelo (sem cache) \\
+Acerto do cache & 88,8\% (5.000 textos distintos) \\
+HPA & \code{gateway} 2 $\rightarrow$ 6 e inferência 2 $\rightarrow$ 8; primeira escala aos 51 s, máximo aos 67 s \\
+Pod da inferência derrubado sob carga & substituto pronto em 11,9 s; 0 requisições perdidas (\code{preStop} de 5 s) \\
+Inferência fora (disjuntor) & 11 $\times$ \code{502} e depois \code{503} em 7 a 14 ms; \code{200} logo ao religar \\
+Lotes com um \textit{worker} derrubado & 3 $\times$ 500 itens completos em 18 s; 500 linhas distintas por lote \\
+Testes e auditoria & 71 testes automatizados passando; \code{pip-audit} sem vulnerabilidades \\
+\bottomrule
+\end{tabularx}
+\caption{Resultados medidos no cluster kind (um nó, notebook de desenvolvimento).}
+\label{tab:resultados}
+\end{table}
+
+\textbf{Logs e \textit{traces}.} Os logs registram a instância, o pod, o \textit{fencing token} e as transições do
+disjuntor, e foram usados como evidência acima, mas são texto e não carregam um \code{trace\_id}. O
+rastreamento distribuído (OpenTelemetry e Jaeger), previsto na proposta, não foi implementado. É a principal
+lacuna em relação ao barema de U07 (Seção~\ref{sec:lim}).
+
+% ---------------------------------------------------------------------------
+\section{Limitações e trabalhos futuros}\label{sec:lim}
+
+\begin{itemize}
+\item \textbf{Sem \textit{tracing} e sem logs estruturados:} o próximo passo é instrumentar os serviços com
+OpenTelemetry, propagar o \code{traceparent} pelos cabeçalhos HTTP e AMQP e emitir logs JSON com o
+\code{trace\_id}.
+\item \textbf{Um único nó e dependências sem réplica no kind:} Redis, RabbitMQ e PostgreSQL têm uma instância
+cada; a queda do nó derruba tudo. Na nuvem, isso seria resolvido com Multi-AZ (Seção~\ref{sec:custo}).
+\item \textbf{Disjuntor por réplica:} cada \code{gateway} aprende a falha sozinho; um estado compartilhado
+reduziria as chamadas com erro antes da abertura.
+\item \textbf{\textit{Worker} sem escala automática:} 2 réplicas fixas. A escala pela profundidade da fila (KEDA)
+seria mais adequada do que por CPU.
+\item \textbf{Bônus não feitos:} \textit{pipeline} de CI/CD, teste de caos automatizado (há o \code{make demo}, que
+derruba componentes, mas sem medir o efeito de forma automática) e implantação real em nuvem.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Contribuição dos integrantes}
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}p{5.6cm}L@{}}
+\toprule
+\textbf{Integrante} & \textbf{Principais contribuições} \\
+\midrule
+Pedro Henrique Rodrigues da Silva & Trabalho individual, alinhado com o professor: proposta, todos os serviços,
+manifestos, cluster, observabilidade, testes, demonstração e relatório. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------------------
+\section{Uso de ferramentas de IA}
+
+Durante o desenvolvimento deste projeto, utilizei o Claude (Anthropic) como ferramenta de apoio para a
+correção de código, para a escrita de testes e para a revisão da documentação e deste relatório. Todo o código
+entregue foi revisado, testado e compreendido pelo autor.
+
+% ---------------------------------------------------------------------------
+\section*{Apêndice A: como executar}
+\addcontentsline{toc}{section}{Apêndice A: como executar}
+
+Pré-requisitos: Docker, kind, kubectl, Helm, make, Python 3 e openssl. Todos os comandos do \code{Makefile} usam
+o contexto \code{kind-sdcn}.
+
+\begin{small}
+\begin{verbatim}
+git clone https://github.com/Pedro-io/k8s-ml-inference-platform.git
+cd k8s-ml-inference-platform
+git checkout entrega-final
+make env          # cria o .env a partir do .env.example (troque as senhas)
+
+# Docker Compose (desenvolvimento): tudo em localhost:8080
+make up
+
+# Kubernetes (demonstração): API em https://127.0.0.1, Grafana em http://127.0.0.1:3000
+make cluster      # kind, CA local e TLS, Gateway API, Traefik, metrics-server
+make k8s-up       # Secrets a partir do .env, imagens, manifestos de k8s/app
+make monitoring   # Prometheus, Grafana e o dashboard da aplicação
+make demo         # os 12 passos do roteiro; ao final abre o Grafana e o Prometheus
+\end{verbatim}
+\end{small}
+
+Predição autenticada manual: obter o token em \code{POST /token} com \code{client\_id} e \code{client\_secret} do
+\code{.env} e chamar \code{POST /predict} com \code{Authorization: Bearer}, usando \code{-{}-cacert .certs/ca.crt}
+(seção 8 do README).
+
+\section*{Apêndice B: proposta (Checkpoint 1)}
+\addcontentsline{toc}{section}{Apêndice B: proposta (Checkpoint 1)}
+
+A proposta foi entregue no Canvas na Semana 10 e está em \code{proposta/proposta-checkpoint-1.pdf}
+(\textit{tag} \code{checkpoint-1}). As mudanças em relação a ela estão registradas na Seção~2.
+
+\end{document}
