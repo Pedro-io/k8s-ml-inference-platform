@@ -3,6 +3,29 @@
 Projeto Integrador da disciplina Sistemas Distribuídos e Computação em Nuvem (PUC Minas).
 Autor: Pedro Henrique Rodrigues da Silva.
 
+| Entregável | Onde está |
+|---|---|
+| Relatório técnico (PDF) | [`docs/relatorio.pdf`](docs/relatorio.pdf); fonte LaTeX e figuras em [`docs/relatorio/`](docs/relatorio/) (`make report` recompila) |
+| Contratos da API (OpenAPI) | [`docs/openapi/`](docs/openapi/): `gateway.json` (API pública), `inference.json` e `orders.json` (internas) |
+| Proposta (Checkpoint 1) | [`proposta/proposta-checkpoint-1.pdf`](proposta/proposta-checkpoint-1.pdf) |
+| Código e manifestos | `services/` e `k8s/` (ver [seção 13](#13-estrutura-do-repositório)) |
+
+**Demonstração completa da infraestrutura**, do zero (requer Docker, kind, kubectl, Helm, make, Python 3 e openssl;
+detalhes nas seções [6](#6-pré-requisitos) e [8](#8-kubernetes-demonstração)):
+
+```sh
+git clone https://github.com/Pedro-io/k8s-ml-inference-platform.git && cd k8s-ml-inference-platform
+make env          # cria o .env a partir do .env.example; troque as senhas antes de seguir
+make cluster      # cluster kind com TLS (CA local), Gateway API, Traefik e metrics-server
+make k8s-up       # Secrets a partir do .env, imagens dos serviços e manifestos de k8s/app
+make monitoring   # Prometheus, Grafana e o dashboard da aplicação
+make demo         # executa os 12 passos do roteiro de demonstração, com pausa entre eles
+```
+
+O `make demo` mostra cada comando antes de executá-lo e, ao final, deixa o Grafana aberto em
+`http://127.0.0.1:3000` (usuário e senha do `.env`; dashboard "Plataforma de Inferência (SDCN)") e o Prometheus em
+`http://127.0.0.1:9090`. Para desmontar: `make cluster-delete`.
+
 **Parte 1: o projeto**
 
 1. [A ideia](#1-a-ideia)
@@ -115,7 +138,7 @@ cliente → gateway → orders → [banco] → RabbitMQ → worker → inference
 | U04 Nuvem | modelo de serviço, modelo de implantação e custo analisados no relatório |
 | U05 Contêineres e Kubernetes | Dockerfile por serviço, sem root e com versões fixas; Compose com tudo; Deployment, Service, Gateway API, ConfigMap, Secret, probes, requests e limits; encerramento gracioso (`preStop`); StatefulSet para banco e broker; HPA; TLS na entrada |
 | U06 Microsserviços | 4 serviços; gateway como entrada única; timeout, circuit breaker e retry com backoff exponencial e *jitter* no gateway e no worker; processamento orientado a eventos |
-| U07 Observabilidade e segurança | métricas de todos os serviços e do RabbitMQ no Prometheus, Grafana e consultas de exemplo; JWT no gateway; segredos em `.env` e Secrets, nunca no Git |
+| U07 Observabilidade e segurança | métricas de todos os serviços e do RabbitMQ no Prometheus, dashboard próprio no Grafana e consultas de exemplo; JWT no gateway; segredos em `.env` e Secrets, nunca no Git |
 
 ### Gateway
 
@@ -189,22 +212,23 @@ recebe `301` para HTTPS. Dentro do cluster o tráfego segue em HTTP até o gatew
 ### Observabilidade
 
 A kube-prometheus-stack coleta as métricas de cada réplica de todos os serviços e do RabbitMQ. O Grafana traz os
-painéis do Kubernetes, e a [seção 10](#10-observabilidade) lista consultas PromQL para tráfego, erros, latência,
+painéis do Kubernetes e o dashboard da aplicação ("Plataforma de Inferência (SDCN)": taxa, erros, latência, réplicas,
+circuit breaker, líder e filas), e a [seção 10](#10-observabilidade) lista consultas PromQL para tráfego, erros, latência,
 cache, escala, circuit breaker, liderança e filas.
 
 ## 5. Resultados
 
 | Teste | Resultado |
 |---|---|
-| Carga pelo gateway no Kubernetes (16 clientes, 150 s) | 31.560 requisições, 0 erros, 210 req/s; latência p50 52 ms, p95 234 ms |
-| Escala automática (HPA) sob essa carga | gateway de 2 para 6 réplicas, inferência de 2 para 8 |
+| Carga pelo gateway no Kubernetes (16 clientes, 180 s) | 42.450 requisições, 0 erros, 236 req/s em média; latência p50 47 ms, p95 181 ms |
+| Escala automática (HPA) sob essa carga | gateway de 2 para 6 réplicas, inferência de 2 para 8; primeira escala aos 51 s |
 | Lote de 500 itens com um worker derrubado no meio | `completed 500/500`, nenhuma mensagem perdida |
 | Mesma mensagem entregue 3 vezes | 1 registro no banco |
 | RabbitMQ parado | lotes aceitos e guardados; processados quando ele voltou |
 | Redis parado | a inferência segue respondendo, só sem cache |
 | Inferência parada durante um lote | workers repetem com espera crescente; o lote completa quando ela volta |
 | Inferência parada, predições pelo gateway | `502` nas primeiras (cerca de 0,4 s, com retry); com o circuito aberto, `503` em cerca de 10 ms; volta sozinho 10 s depois |
-| Pods da inferência e do gateway apagados sob carga (`preStop` de 5 s) | 13.370 requisições, 0 erros, 223 req/s |
+| Pods da inferência e do gateway apagados sob carga (`preStop` de 5 s) | 13.370 requisições, 0 erros, 223 req/s; pod substituto pronto em 11,9 s |
 | Duas réplicas do `orders` disputando a agregação | só a líder executa; 10 execuções em 3 mandatos, 0 sobreposições |
 | Líder desligada normalmente / morta com `kill -9` | a outra assume na hora / em cerca de 14 s |
 | Redis parado e depois reiniciado vazio | ninguém executa a agregação enquanto ele está fora; ao voltar, o *fencing token* continua crescendo |
@@ -285,7 +309,7 @@ O contrato da API, com todas as rotas e formatos, fica em `http://127.0.0.1:8080
 |---|---|---|
 | 1 | `make cluster` | cria o cluster kind (um nó, portas 80 e 443 ligadas à máquina), gera a CA local e o certificado (`make tls`), instala a Gateway API, o Traefik com HTTPS e o redirecionamento de HTTP, e o metrics-server |
 | 2 | `make k8s-up` | cria os Secrets a partir do `.env`, builda as imagens, carrega no kind, aplica os manifestos de `k8s/app` e espera cada serviço ficar pronto |
-| 3 | `make monitoring` | instala Prometheus, Grafana, kube-state-metrics e node-exporter, e configura a coleta da aplicação |
+| 3 | `make monitoring` | instala Prometheus, Grafana, kube-state-metrics e node-exporter, configura a coleta da aplicação e carrega o dashboard dela no Grafana |
 | 4 | `make k8s-status` | lista pods, services, rotas, HPA e volumes da aplicação |
 
 Todos os comandos do Makefile usam `--context kind-sdcn`, para nunca agir sobre outro cluster do kubeconfig. O
@@ -404,6 +428,9 @@ docker compose exec orders-db psql -U orders -d orders -c \
 O Prometheus coleta cada réplica a cada 15 s e guarda 2 dias de dados. O que é coletado da aplicação está em
 `k8s/monitoring/podmonitors.yaml`. Nenhum dos dois tem rota pública.
 
+O dashboard da aplicação, "Plataforma de Inferência (SDCN)", fica em `k8s/monitoring/grafana-dashboard.yaml` (um
+ConfigMap que o Grafana carrega sozinho) e reúne taxa, erros, latência, réplicas, circuit breaker, líder e filas.
+
 As consultas abaixo podem ser coladas na aba *Graph* do Prometheus ou no *Explore* do Grafana.
 
 **Tráfego e erros**
@@ -511,6 +538,7 @@ total exato desde o início de cada pod, use o contador direto, como `sum by (ou
 | `make k8s-up` / `make k8s-down` / `make k8s-status` | aplica, remove ou mostra a aplicação no cluster |
 | `make monitoring` / `make prometheus` / `make grafana` | instala o monitoramento e abre o Prometheus ou o Grafana |
 | `make demo` | roda os 12 passos da demonstração (`AUTO=1`, `STEPS="..."`, `LOAD_SECONDS=...`) |
+| `make report` | compila o relatório (`docs/relatorio/relatorio.tex`) em `docs/relatorio.pdf`, com TeX Live em Docker |
 | `make cluster-delete` | apaga o cluster |
 
 Versões fixadas no cluster:
@@ -535,7 +563,9 @@ k8s/app/              manifestos da aplicação (Kustomize), um diretório por s
 k8s/monitoring/       o que o Prometheus coleta da aplicação
 tools/loadgen.py      gerador de carga (starter kit, com opções de token e de CA)
 tools/demo.sh         demonstração guiada (make demo)
-proposta/             proposta de arquitetura
+proposta/             proposta de arquitetura (Checkpoint 1)
+docs/relatorio.pdf    relatório técnico final (fonte em docs/relatorio/)
+docs/openapi/         contratos OpenAPI dos serviços HTTP
 docker-compose.yml    ambiente de desenvolvimento
 Makefile              todos os comandos
 .env.example          modelo das variáveis e segredos locais (o .env real fica fora do Git)

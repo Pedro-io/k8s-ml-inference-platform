@@ -14,3 +14,4 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
+docs/relatorio/build/

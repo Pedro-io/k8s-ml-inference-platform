@@ -273,7 +273,7 @@ fi
 
 if wants 8 || wants 9; then
     step 8 "Carga e HPA subindo réplicas (${LOAD_SECONDS} s)"
-    # Uma carga recente deixa o HPA alto por até 5 min (janela de estabilização da descida).
+    # Uma carga recente deixa o HPA alto por cerca de 1 min (janela de estabilização de 60 s).
     # Para a escala ficar visível, começa do mínimo de cada HPA.
     for hpa in gateway inference; do
         MIN=$($K get hpa "$hpa" -o jsonpath='{.spec.minReplicas}')
@@ -318,7 +318,7 @@ if wants 8 || wants 9; then
     cat "$TMP/load.txt"
     run "$K get hpa"
     run "$K get pods -l app=inference"
-    say "o Deployment recriou o pod; o HPA volta ao mínimo sozinho cerca de 5 min depois da carga"
+    say "o Deployment recriou o pod; o HPA volta ao mínimo sozinho cerca de 1 min depois da carga (janela de estabilização de 60 s)"
     pause
 fi
 
